@@ -16,12 +16,13 @@ import (
 // module performs and keeps segment/job state so tests can drive failure,
 // restart and capacity-free paths deterministically.
 type fakeMaster struct {
-	mu       sync.Mutex
-	segments map[string]*fakeSegment
-	jobs     map[string]*fakeJob
-	nextJob  int
-	down     bool
-	server   *httptest.Server
+	mu               sync.Mutex
+	segments         map[string]*fakeSegment
+	jobs             map[string]*fakeJob
+	nextJob          int
+	down             bool
+	segmentListCalls int
+	server           *httptest.Server
 }
 
 type fakeSegment struct {
@@ -93,6 +94,12 @@ func (f *fakeMaster) setDown(down bool) {
 	f.down = down
 }
 
+func (f *fakeMaster) segmentLists() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.segmentListCalls
+}
+
 func (f *fakeMaster) jobIDs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -133,9 +140,49 @@ func (f *fakeMaster) setJobState(id, state string, message string) {
 	case jobSuccess:
 		job.succeeded++
 		job.active = 0
+		for _, name := range job.segments {
+			if segment := f.segments[name]; segment != nil && segment.status != "UNMOUNTING" {
+				segment.status = segmentDrained
+			}
+		}
 	case jobFailed, jobCanceled:
 		job.failed++
 		job.active = 0
+		for _, name := range job.segments {
+			segment := f.segments[name]
+			if segment == nil || segment.status == "UNMOUNTING" {
+				continue
+			}
+			if state == jobCanceled || segment.status == segmentDraining {
+				segment.status = segmentOK
+			}
+		}
+	}
+}
+
+// setJobActive makes a non-terminal job RUNNING with active migrations. The
+// real master refuses cancellation while any migration task is in flight.
+func (f *fakeMaster) setJobActive(id string, active int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	job := f.jobs[id]
+	if job == nil || job.state == jobSuccess || job.state == jobFailed || job.state == jobCanceled {
+		return
+	}
+	job.active = active
+	if active > 0 {
+		job.state = jobRunning
+	}
+}
+
+// remountSegment simulates the client unmounting a drained segment and
+// mounting a fresh one under the same name. It is never reachable through the
+// module's master API.
+func (f *fakeMaster) remountSegment(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if segment := f.segments[name]; segment != nil {
+		segment.status = segmentOK
 	}
 }
 
@@ -170,6 +217,7 @@ func (f *fakeMaster) handleSegments(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.segmentListCalls++
 	names := make([]string, 0, len(f.segments))
 	for name := range f.segments {
 		names = append(names, name)
@@ -178,11 +226,17 @@ func (f *fakeMaster) handleSegments(w http.ResponseWriter, r *http.Request) {
 	segments := make([]map[string]any, 0, len(names))
 	for _, name := range names {
 		segment := f.segments[name]
+		used, capacity := segment.used, segment.capacity
+		if segment.status != segmentOK {
+			// Real master removes the allocator from a segment in any non-OK
+			// state before /get_segments_detail reads its counters.
+			used, capacity = 0, 0
+		}
 		segments = append(segments, map[string]any{
 			"segment_name": segment.name, "segment_id": "id-" + segment.name,
 			"client_id": "client-" + segment.name, "size_bytes": segment.capacity,
-			"te_endpoint": segment.teEndpoint, "protocol": "rdma", "status": "MOUNTED",
-			"allocator_used_bytes": segment.used, "allocator_capacity_bytes": segment.capacity,
+			"te_endpoint": segment.teEndpoint, "protocol": "rdma", "status": segment.status,
+			"allocator_used_bytes": used, "allocator_capacity_bytes": capacity,
 		})
 	}
 	writeFakeJSON(w, http.StatusOK, map[string]any{"total_segments": len(segments), "segments": segments})
@@ -256,6 +310,10 @@ func (f *fakeMaster) handleSegmentStatus(w http.ResponseWriter, r *http.Request)
 			fakeError(w, http.StatusConflict, -5, "segment has an unfinished drain job")
 			return
 		}
+		if segment.status != segmentOK && segment.status != segmentDraining {
+			fakeError(w, http.StatusConflict, -5, "segment is in a status that cannot be changed")
+			return
+		}
 		segment.status = body.Status
 		code, statusName := fakeSegmentStatusCode(body.Status)
 		writeFakeJSON(w, http.StatusOK, map[string]any{"success": true, "segment": name, "status": code, "status_name": statusName})
@@ -277,13 +335,19 @@ func (f *fakeMaster) handleDrainJobs(w http.ResponseWriter, r *http.Request) {
 		TargetSegments []string `json:"target_segments"`
 		MaxConcurrency int      `json:"max_concurrency"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Segments) == 0 {
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Segments) == 0 || body.MaxConcurrency == 0 {
 		fakeError(w, http.StatusBadRequest, -6, "segments are required")
 		return
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	seen := map[string]bool{}
 	for _, name := range body.Segments {
+		if seen[name] {
+			fakeError(w, http.StatusBadRequest, -6, "segments repeat "+name)
+			return
+		}
+		seen[name] = true
 		if f.segments[name] == nil {
 			fakeError(w, http.StatusBadRequest, -7, "unknown segment "+name)
 			return
@@ -292,12 +356,27 @@ func (f *fakeMaster) handleDrainJobs(w http.ResponseWriter, r *http.Request) {
 			fakeError(w, http.StatusConflict, -8, "segment already has an unfinished drain job: "+name)
 			return
 		}
+		if f.segments[name].status != segmentOK {
+			fakeError(w, http.StatusConflict, -8, "drain source must be OK: "+name)
+			return
+		}
 	}
 	for _, name := range body.TargetSegments {
+		if seen[name] {
+			fakeError(w, http.StatusBadRequest, -9, "target segment is also a source: "+name)
+			return
+		}
 		if f.segments[name] == nil {
 			fakeError(w, http.StatusBadRequest, -9, "unknown target segment "+name)
 			return
 		}
+		if f.segments[name].status != segmentOK {
+			fakeError(w, http.StatusConflict, -9, "target segment is not allocatable: "+name)
+			return
+		}
+	}
+	for _, name := range body.Segments {
+		f.segments[name].status = segmentDraining
 	}
 	f.nextJob++
 	job := &fakeJob{id: fmt.Sprintf("job-%06d", f.nextJob), segments: append([]string(nil), body.Segments...), state: jobCreated}
@@ -370,8 +449,18 @@ func (f *fakeMaster) handleDrainJobCancel(w http.ResponseWriter, r *http.Request
 		fakeError(w, http.StatusConflict, -13, "job is already terminal")
 		return
 	}
+	if job.active > 0 {
+		fakeError(w, http.StatusConflict, -13, "job has active migration tasks")
+		return
+	}
 	job.state = jobCanceled
-	job.message = ""
+	job.message = "Drain job canceled"
+	job.failed++
+	for _, name := range job.segments {
+		if segment := f.segments[name]; segment != nil && segment.status != "UNMOUNTING" {
+			segment.status = segmentOK
+		}
+	}
 	writeFakeJSON(w, http.StatusOK, map[string]any{"success": true, "job_id": job.id, "status": jobCanceled})
 }
 

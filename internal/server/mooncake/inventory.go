@@ -10,9 +10,38 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
-// inventorySnapshot is the controller's last complete view of every enabled
-// pool's segments. It is kept in memory and refreshed on every reconcile
-// tick, so the admin page never queries a master itself.
+// poolRead is one pool's listing and ownership resolution for a single
+// reconcile or gate pass. One listing is fetched per pool and reused by every
+// task of that pool and by the inventory snapshot.
+type poolRead struct {
+	Pool      *pool
+	Segments  []Segment
+	Ownership ownershipResolution
+	Err       error
+	At        time.Time
+}
+
+func (m *Module) readPools(ctx context.Context, nodes []nodeInfo) []poolRead {
+	reads := make([]poolRead, 0, len(m.cfg.pools))
+	for _, p := range m.cfg.pools {
+		read := poolRead{Pool: p, At: m.now().UTC()}
+		if ctx.Err() == nil {
+			read.Segments, read.Err = m.segments(ctx, p)
+			if read.Err == nil {
+				read.Ownership = resolveOwnership(p, read.Segments, nodes)
+			}
+		} else {
+			read.Err = ctx.Err()
+		}
+		reads = append(reads, read)
+	}
+	return reads
+}
+
+// inventorySnapshot is the controller's last known view of every enabled
+// pool's segments. A pool that cannot be read keeps its last good figures and
+// is marked stale; it is never silently removed because another pool
+// succeeded.
 type inventorySnapshot struct {
 	RefreshedAt time.Time
 	Pools       map[string]inventoryPool
@@ -23,30 +52,40 @@ type inventoryPool struct {
 	SegmentCount     int
 	MappedSegments   int
 	UnmappedSegments int
+	ExternalSegments int
 	CapacityBytes    int64
+	AllocatableBytes int64
 	UsedBytes        int64
 	RefreshedAt      time.Time
+	Stale            bool
 }
 
 type inventoryGroup struct {
-	Pool          string
-	NodeUUID      string
-	NodeName      string
-	Label         string
-	Managed       bool
-	Protected     bool
-	Segments      []inventorySegment
-	CapacityBytes int64
-	UsedBytes     int64
+	Pool             string
+	NodeUUID         string
+	NodeName         string
+	Label            string
+	Kind             segmentClass
+	Reason           string
+	Managed          bool
+	External         bool
+	Protected        bool
+	Segments         []inventorySegment
+	CapacityBytes    int64
+	AllocatableBytes int64
+	UsedBytes        int64
 }
 
 type inventorySegment struct {
-	Name          string
-	Status        string
-	CapacityBytes int64
-	UsedBytes     int64
-	ClientID      string
-	EndpointHost  string
+	Name             string
+	Status           string
+	Kind             segmentClass
+	Reason           string
+	CapacityBytes    int64
+	AllocatableBytes int64
+	UsedBytes        int64
+	ClientID         string
+	EndpointHost     string
 }
 
 func nodeInfoFromAddress(a store.NodeAddress) nodeInfo {
@@ -61,11 +100,16 @@ func nodeInfoFromAddress(a store.NodeAddress) nodeInfo {
 			name = a.UUID
 		}
 	}
-	info := nodeInfo{ID: a.ID, UUID: a.UUID, Name: name, Hostname: strings.TrimSpace(a.Hostname)}
+	info := nodeInfo{
+		ID: a.ID, UUID: a.UUID, Name: name, Hostname: strings.TrimSpace(a.Hostname),
+		Scheduling: a.Scheduling,
+	}
 	for _, raw := range []string{a.LastRemoteAddr, a.ServerDialAddress} {
 		if host := hostOnly(raw); host != "" {
-			info.Address = host
-			break
+			info.Addresses = appendUniqueString(info.Addresses, host)
+			if info.Address == "" {
+				info.Address = host
+			}
 		}
 	}
 	return info
@@ -91,10 +135,8 @@ func (m *Module) nodeInfos(ctx context.Context) ([]nodeInfo, error) {
 	return out, nil
 }
 
-// refreshInventories polls each configured master's segment listing and
-// rebuilds the in-memory capacity snapshot. A master error leaves that pool
-// out of the new snapshot (its health records the error); if no pool answered,
-// the previous snapshot is kept so the page can show it as last known.
+// refreshInventories is the read-only entry used by tests and callers that
+// do not already have a tick's per-pool listings.
 func (m *Module) refreshInventories(ctx context.Context) {
 	if m.cfg == nil || m.host == nil && m.nodeFacts == nil {
 		return
@@ -104,42 +146,94 @@ func (m *Module) refreshInventories(ctx context.Context) {
 		m.log.Warn("mooncake inventory could not read node addresses", "err", err)
 		return
 	}
+	m.refreshInventoriesFrom(m.readPools(ctx, nodes))
+}
+
+// refreshInventoriesFrom merges one tick's reads into the snapshot. Failed
+// pools keep their previous entries and groups and are marked stale. A newly
+// failed pool with no previous data has no figures, not zero figures.
+func (m *Module) refreshInventoriesFrom(reads []poolRead) {
+	m.inventoryMu.RLock()
+	old := m.inventory
+	m.inventoryMu.RUnlock()
 	now := m.now().UTC()
-	snapshot := &inventorySnapshot{RefreshedAt: now, Pools: map[string]inventoryPool{}}
-	refreshed := 0
-	for _, p := range m.cfg.pools {
-		if ctx.Err() != nil {
-			return
-		}
-		segments, err := m.segments(ctx, p)
-		if err != nil {
+	snapshot := &inventorySnapshot{Pools: map[string]inventoryPool{}}
+	if old != nil {
+		snapshot.RefreshedAt = old.RefreshedAt
+	}
+	anyFresh := false
+	for _, read := range reads {
+		p := read.Pool
+		if read.Err != nil {
+			if previous, ok := oldPool(old, p.name); ok {
+				previous.Stale = true
+				snapshot.Pools[p.name] = previous
+				snapshot.Groups = append(snapshot.Groups, oldGroups(old, p.name)...)
+			} else {
+				snapshot.Pools[p.name] = inventoryPool{Stale: true}
+			}
 			continue
 		}
-		refreshed++
-		poolView, groups := inventoryForPool(p, segments, nodes, now)
+		poolView, groups := inventoryForPool(p, read.Ownership, now)
 		snapshot.Pools[p.name] = poolView
 		snapshot.Groups = append(snapshot.Groups, groups...)
+		anyFresh = true
 	}
-	if refreshed == 0 {
-		return
+	if anyFresh {
+		snapshot.RefreshedAt = now
 	}
-	sort.SliceStable(snapshot.Groups, func(i, j int) bool {
-		left, right := snapshot.Groups[i], snapshot.Groups[j]
-		if left.Pool != right.Pool {
-			return left.Pool < right.Pool
-		}
-		if left.Managed != right.Managed {
-			return left.Managed
-		}
-		leftName, rightName := left.NodeName, right.NodeName
-		if !left.Managed {
-			leftName, rightName = left.Label, right.Label
-		}
-		return leftName < rightName
-	})
+	sortInventoryGroups(snapshot.Groups)
 	m.inventoryMu.Lock()
 	m.inventory = snapshot
 	m.inventoryMu.Unlock()
+}
+
+func oldPool(snapshot *inventorySnapshot, name string) (inventoryPool, bool) {
+	if snapshot == nil {
+		return inventoryPool{}, false
+	}
+	poolView, ok := snapshot.Pools[name]
+	return poolView, ok
+}
+
+func oldGroups(snapshot *inventorySnapshot, poolName string) []inventoryGroup {
+	if snapshot == nil {
+		return nil
+	}
+	out := make([]inventoryGroup, 0)
+	for _, group := range snapshot.Groups {
+		if group.Pool == poolName {
+			out = append(out, group)
+		}
+	}
+	return out
+}
+
+func sortInventoryGroups(groups []inventoryGroup) {
+	sort.SliceStable(groups, func(i, j int) bool {
+		left, right := groups[i], groups[j]
+		if left.Pool != right.Pool {
+			return left.Pool < right.Pool
+		}
+		if left.Kind != right.Kind {
+			return groupClassRank(left.Kind) < groupClassRank(right.Kind)
+		}
+		if left.NodeName != right.NodeName {
+			return left.NodeName < right.NodeName
+		}
+		return left.Label < right.Label
+	})
+}
+
+func groupClassRank(class segmentClass) int {
+	switch class {
+	case ownedByNode:
+		return 0
+	case declaredForeign:
+		return 1
+	default:
+		return 2
+	}
 }
 
 func (m *Module) inventorySnapshot() *inventorySnapshot {
@@ -148,85 +242,54 @@ func (m *Module) inventorySnapshot() *inventorySnapshot {
 	return m.inventory
 }
 
-// inventoryForPool turns one master listing into pool totals and local
-// capacity groups. A segment maps to a node by the pool's static node_segments
-// first, then by a unique match between its transport endpoint host and the
-// nodes' observed addresses/hostnames/names. A missing or ambiguous match is
-// shown as unmanaged and is never operated on by the gate.
-func inventoryForPool(p *pool, segments []Segment, nodes []nodeInfo, now time.Time) (inventoryPool, []inventoryGroup) {
+// inventoryForPool turns one resolved listing into registered capacity,
+// allocatable capacity, and node-local groups. Registered capacity comes
+// from size_bytes and survives draining; allocator figures exist only while
+// the master keeps an allocator for the segment.
+func inventoryForPool(p *pool, ownership ownershipResolution, now time.Time) (inventoryPool, []inventoryGroup) {
 	out := inventoryPool{RefreshedAt: now}
-	byUUID := make(map[string]nodeInfo, len(nodes))
-	hostNodes := map[string][]string{}
-	for _, n := range nodes {
-		byUUID[n.UUID] = n
-		for host := range nodeAddresses(n) {
-			hostNodes[host] = append(hostNodes[host], n.UUID)
-		}
-	}
-	static := map[string][]string{}
-	for nodeUUID, names := range p.nodeSegments {
-		if _, ok := byUUID[nodeUUID]; !ok {
-			continue
-		}
-		for _, name := range names {
-			static[name] = append(static[name], nodeUUID)
-		}
-	}
 	groups := map[string]*inventoryGroup{}
-	for _, seg := range segments {
+	for _, resolved := range ownership.Ordered {
+		segment := resolved.Segment
 		out.SegmentCount++
-		out.CapacityBytes += seg.AllocatorCapacityBytes
-		out.UsedBytes += seg.AllocatorUsedBytes
-		host := hostOnly(seg.TEEndpoint)
-		candidates := static[seg.Name]
-		if len(candidates) == 0 {
-			candidates = hostNodes[host]
-		}
-		var (
-			node   nodeInfo
-			mapped bool
-		)
-		if len(candidates) == 1 {
-			if n, ok := byUUID[candidates[0]]; ok {
-				node, mapped = n, true
-			}
-		}
-		segment := inventorySegment{
-			Name: seg.Name, Status: seg.Status, CapacityBytes: seg.AllocatorCapacityBytes,
-			UsedBytes: seg.AllocatorUsedBytes, ClientID: seg.ClientID, EndpointHost: host,
+		out.CapacityBytes += segment.SizeBytes
+		out.AllocatableBytes += segment.AllocatorCapacityBytes
+		out.UsedBytes += segment.AllocatorUsedBytes
+		item := inventorySegment{
+			Name: segment.Name, Status: segment.Status, Kind: resolved.Class, Reason: resolved.Reason,
+			CapacityBytes: segment.SizeBytes, AllocatableBytes: segment.AllocatorCapacityBytes,
+			UsedBytes: segment.AllocatorUsedBytes, ClientID: segment.ClientID, EndpointHost: hostOnly(segment.TEEndpoint),
 		}
 		var key string
-		var group *inventoryGroup
-		if mapped {
+		switch resolved.Class {
+		case ownedByNode:
 			out.MappedSegments++
-			key = "node|" + node.UUID
-			group = groups[key]
-			if group == nil {
-				group = &inventoryGroup{
-					Pool: p.name, NodeUUID: node.UUID, NodeName: node.Name,
-					Managed: true, Protected: p.protects(node),
+			key = "owned|" + resolved.NodeUUID
+			if groups[key] == nil {
+				groups[key] = &inventoryGroup{
+					Pool: p.name, NodeUUID: resolved.NodeUUID, NodeName: resolved.NodeName,
+					Kind: ownedByNode, Managed: true, Protected: resolved.Protected,
 				}
-				groups[key] = group
 			}
-		} else {
+		case declaredForeign:
+			out.ExternalSegments++
+			key = "external|" + segment.Name
+			groups[key] = &inventoryGroup{
+				Pool: p.name, Label: segment.Name, Kind: declaredForeign, External: true,
+				Reason: "declared in foreign_segments",
+			}
+		default:
 			out.UnmappedSegments++
-			label := host
-			if label == "" {
-				label = strings.TrimSpace(seg.ClientID)
-			}
-			if label == "" {
-				label = seg.Name
-			}
-			key = "unmanaged|" + label
-			group = groups[key]
-			if group == nil {
-				group = &inventoryGroup{Pool: p.name, Label: label}
-				groups[key] = group
+			key = "unknown|" + segment.Name
+			groups[key] = &inventoryGroup{
+				Pool: p.name, Label: segment.Name, Kind: unknownOwner, Reason: resolved.Reason,
 			}
 		}
-		group.Segments = append(group.Segments, segment)
-		group.CapacityBytes += seg.AllocatorCapacityBytes
-		group.UsedBytes += seg.AllocatorUsedBytes
+		group := groups[key]
+		group.Segments = append(group.Segments, item)
+		group.CapacityBytes += segment.SizeBytes
+		group.AllocatableBytes += segment.AllocatorCapacityBytes
+		group.UsedBytes += segment.AllocatorUsedBytes
 	}
 	result := make([]inventoryGroup, 0, len(groups))
 	for _, group := range groups {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"net"
 	"strings"
-	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -12,11 +11,16 @@ import (
 // nodeInfo is the node fact the controller copies when a lifecycle hook
 // fires. It avoids holding a core node row across the module's own tables.
 func nodeInfoFromNode(n *store.Node) nodeInfo {
-	info := nodeInfo{ID: n.ID, UUID: n.UUID, Name: n.DisplayName(), Hostname: strings.TrimSpace(n.Hostname)}
+	info := nodeInfo{
+		ID: n.ID, UUID: n.UUID, Name: n.DisplayName(), Hostname: strings.TrimSpace(n.Hostname),
+		Scheduling: n.Scheduling,
+	}
 	for _, raw := range []string{n.LastRemoteAddr, n.ServerDialAddress} {
 		if host := hostOnly(raw); host != "" {
-			info.Address = host
-			break
+			info.Addresses = appendUniqueString(info.Addresses, host)
+			if info.Address == "" {
+				info.Address = host
+			}
 		}
 	}
 	return info
@@ -45,10 +49,11 @@ func hostOnly(raw string) string {
 }
 
 // nodeAddresses are the names a segment's te_endpoint host may use for this
-// node. A static mapping in the pool config is the fallback when none match.
+// node. Every observed control-plane address is included, not only the first.
 func nodeAddresses(info nodeInfo) map[string]bool {
 	out := map[string]bool{}
-	for _, value := range []string{info.Address, info.Hostname, info.Name} {
+	values := append([]string{info.Address, info.Hostname, info.Name}, info.Addresses...)
+	for _, value := range values {
 		if host := hostOnly(value); host != "" {
 			out[host] = true
 		}
@@ -56,99 +61,29 @@ func nodeAddresses(info nodeInfo) map[string]bool {
 	return out
 }
 
-// NodeSchedulingChanged follows GPUWorks node scheduling. Draining asks for
-// Mooncake maintenance; making the node schedulable asks for restoration.
-// Cordon does nothing to Mooncake, as it only stops new GPUWorks replicas.
-// This hook never waits for the master: the persisted task and the reconcile
-// loop do the network work.
+// NodeSchedulingChanged does not write maintenance rows or take the reconcile
+// lock. It only remembers who asked and wakes the controller, which reads the
+// already-persisted node scheduling state on its next pass. A scheduling
+// request therefore never waits for a Mooncake master call.
 func (m *Module) NodeSchedulingChanged(_ context.Context, node *store.Node, actor string) {
 	if !m.enabled() || node == nil {
 		return
 	}
-	info := nodeInfoFromNode(node)
-	m.rememberNode(info)
-	unlock := m.locks.lock(node.UUID)
-	defer unlock()
-	now := m.now().UTC()
-	switch node.Scheduling {
-	case store.NodeDraining:
-		m.startMaintenanceLocked(node, actor, now)
-	case store.NodeSchedulable:
-		m.startRestoreLocked(node.UUID, actor, now)
-	}
+	m.rememberNode(nodeInfoFromNode(node))
+	m.rememberActor(node.UUID, actor)
 	m.signal()
 }
 
-func (m *Module) startMaintenanceLocked(node *store.Node, actor string, now time.Time) {
-	info := nodeInfoFromNode(node)
-	for _, p := range m.cfg.pools {
-		if p.protects(info) {
-			continue
-		}
-		t, created, err := m.repo.ensureTask(info, p.name, actor, now)
-		if err != nil {
-			m.log.Warn("mooncake: could not record node maintenance", "node_uuid", node.UUID, "pool", p.name, "err", err)
-			continue
-		}
-		if created {
-			m.log.Info("mooncake maintenance requested", "node_uuid", node.UUID, "pool", p.name)
-			continue
-		}
-		if t.Phase != phaseRestoring {
-			continue
-		}
-		// The node was returning to service and is being drained again
-		// before restoration finished: start a fresh drain generation.
-		t.Phase = phaseDraining
-		t.JobID = ""
-		t.LastError = ""
-		t.Actor = actor
-		t.JobStartedAt = nil
-		resetJobProgress(&t)
-		for i := range t.Segments {
-			t.Segments[i].Drained = false
-			t.Segments[i].JobID = ""
-		}
-		if err := m.repo.saveTask(t, "maintenance_resumed", "node drain requested again before restoration completed", now); err != nil {
-			m.log.Warn("mooncake: could not resume node maintenance", "node_uuid", node.UUID, "pool", p.name, "err", err)
-			continue
-		}
-		m.log.Info("mooncake maintenance resumed", "node_uuid", node.UUID, "pool", p.name)
-	}
-}
-
-func (m *Module) startRestoreLocked(nodeUUID, actor string, now time.Time) {
-	tasks, err := m.repo.tasksForNode(nodeUUID)
-	if err != nil {
-		m.log.Warn("mooncake: could not read maintenance tasks for restore", "node_uuid", nodeUUID, "err", err)
-		return
-	}
-	for _, t := range tasks {
-		if t.Phase == phaseRestoring {
-			continue
-		}
-		t.Phase = phaseRestoring
-		t.LastError = ""
-		if actor != "" {
-			t.Actor = actor
-		}
-		if err := m.repo.saveTask(t, "restore_requested", "node scheduling restored", now); err != nil {
-			m.log.Warn("mooncake: could not record segment restore", "node_uuid", nodeUUID, "pool", t.PoolName, "err", err)
-			continue
-		}
-		m.log.Info("mooncake restore requested", "node_uuid", nodeUUID, "pool", t.PoolName)
-	}
-}
-
 // NodeDeleted drops a deleted GPUWorks node's maintenance rows. Existing
-// event history stays, with one node_removed event per pool.
+// event history stays, with one node_removed event per pool. The row deletes
+// are conditional/transactional, so this observer does not need the network
+// reconcile lock; a concurrent stale save sees the row is gone.
 func (m *Module) NodeDeleted(_ context.Context, nodeUUID, actor string) {
 	if !m.enabled() || nodeUUID == "" {
 		return
 	}
-	unlock := m.locks.lock(nodeUUID)
-	defer unlock()
 	m.forgetNode(nodeUUID)
+	m.forgetActor(nodeUUID)
 	removed, err := m.repo.deleteTasksForNode(nodeUUID, actor, "node removed from GPUWorks", m.now().UTC())
 	if err != nil {
 		m.log.Warn("mooncake: could not remove maintenance records for deleted node", "node_uuid", nodeUUID, "err", err)

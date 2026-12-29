@@ -14,6 +14,9 @@ type NodeAddress struct {
 	Hostname          string
 	LastRemoteAddr    string
 	ServerDialAddress string
+	// Scheduling is the node's operator scheduling state (schedulable, cordoned,
+	// draining). A compiled module computes desired maintenance from it.
+	Scheduling NodeScheduling
 }
 
 // NodeAddresses reads every node's current address facts in id order, in one
@@ -23,7 +26,7 @@ type NodeAddress struct {
 func (s *Store) NodeAddresses(ctx context.Context) ([]NodeAddress, error) {
 	var out []NodeAddress
 	err := s.reader().WithContext(ctx).Raw(
-		`SELECT id, uuid, name, hostname, last_remote_addr, server_dial_address FROM nodes ORDER BY id`,
+		`SELECT id, uuid, name, hostname, last_remote_addr, server_dial_address, scheduling FROM nodes ORDER BY id`,
 	).Scan(&out).Error
 	return out, err
 }

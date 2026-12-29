@@ -42,7 +42,7 @@ export default function MooncakePage() {
     draining: tasks.filter((task) => task.phase === "draining").length,
     drained: tasks.filter((task) => task.phase === "drained").length,
     failed: tasks.filter((task) => task.phase === "failed").length,
-    restoring: tasks.filter((task) => task.phase === "restoring").length,
+    restoring: tasks.filter((task) => task.phase === "restoring" || task.phase === "awaiting_remount").length,
   }), [tasks]);
   const selected = tasks.find((task) => taskKey(task) === selectedKey);
 
@@ -153,13 +153,24 @@ export default function MooncakePage() {
                       <TableCell>
                         <div>{pool.segment_count}</div>
                         {pool.unmapped_segments > 0 && (
-                          <div className="mooncake-muted">{t("pools.unmapped", { count: pool.unmapped_segments })}</div>
+                          <div className="mooncake-warning-text">{t("pools.unmapped", { count: pool.unmapped_segments })}</div>
+                        )}
+                        {pool.external_segments > 0 && (
+                          <div className="mooncake-muted">{t("pools.external", { count: pool.external_segments })}</div>
                         )}
                       </TableCell>
                       <TableCell>
                         {pool.capacity_bytes > 0 ? (
-                          <MooncakeCapacity used={pool.used_bytes} capacity={pool.capacity_bytes} label={t("pools.usage")} />
+                          <MooncakeCapacity
+                            used={pool.used_bytes}
+                            capacity={pool.capacity_bytes}
+                            allocatable={pool.allocatable_bytes}
+                            label={t("pools.usage")}
+                          />
                         ) : "—"}
+                        {pool.inventory_stale && (
+                          <div className="mooncake-muted">{t("pools.stale")}</div>
+                        )}
                       </TableCell>
                       <TableCell>{pool.checked ? formatTime(pool.last_checked_at) : t("pools.unchecked")}</TableCell>
                       <TableCell>
@@ -199,14 +210,16 @@ export default function MooncakePage() {
               </TableHeader>
               <TableBody>
                 {inventory.map((group) => (
-                  <TableRow key={`${group.pool}|${group.managed ? group.node_uuid : group.label}`}>
+                  <TableRow key={`${group.pool}|${group.kind}|${group.managed ? group.node_uuid : group.label}`}>
                     <TableCell>
                       <div className="flex flex-wrap items-center gap-2">
                         <div>
                           <div>{group.managed ? group.node_name || group.node_uuid : group.label}</div>
                           {group.managed && <div className="mooncake-muted mooncake-mono">{group.node_uuid}</div>}
+                          {group.reason && <div className="mooncake-muted">{group.reason}</div>}
                         </div>
-                        {!group.managed && <Badge size="sm" status="neutral">{t("inventory.unmanaged")}</Badge>}
+                        {group.kind === "external" && <Badge size="sm" status="neutral">{t("inventory.external")}</Badge>}
+                        {group.kind === "unknown" && <Badge size="sm" status="warning">{t("inventory.unknown")}</Badge>}
                         {group.protected && <Badge size="sm" status="warning">{t("inventory.protected")}</Badge>}
                       </div>
                     </TableCell>
@@ -220,7 +233,12 @@ export default function MooncakePage() {
                       )}
                     </TableCell>
                     <TableCell>
-                      <MooncakeCapacity used={group.used_bytes} capacity={group.capacity_bytes} label={t("inventory.usage")} />
+                      <MooncakeCapacity
+                        used={group.used_bytes}
+                        capacity={group.capacity_bytes}
+                        allocatable={group.allocatable_bytes}
+                        label={t("inventory.usage")}
+                      />
                     </TableCell>
                   </TableRow>
                 ))}

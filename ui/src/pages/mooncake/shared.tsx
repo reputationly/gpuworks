@@ -9,6 +9,7 @@ const PHASE_STATUS: Record<MooncakePhase, BadgeStatus> = {
   drained: "success",
   failed: "danger",
   restoring: "warning",
+  awaiting_remount: "warning",
 };
 
 const JOB_STATUS: Record<string, BadgeStatus> = {
@@ -55,17 +56,34 @@ export function MooncakeSegmentStatusTag({ status }: { status: string }) {
   );
 }
 
-export function MooncakeCapacity({ used, capacity, label }: { used: number; capacity: number; label: string }) {
-  if (!(capacity > 0)) return <span>—</span>;
-  const percent = Math.min(100, Math.max(0, Math.round((used / capacity) * 100)));
+export function MooncakeCapacity({
+  used,
+  capacity,
+  allocatable,
+  label,
+}: {
+  used: number;
+  capacity: number;
+  allocatable?: number;
+  label: string;
+}) {
+  const { t } = useTranslation("mooncake");
+  const shown = allocatable ?? capacity;
+  if (!(capacity > 0) && !(shown > 0)) return <span>—</span>;
+  const percent = shown > 0 ? Math.min(100, Math.max(0, Math.round((used / shown) * 100))) : 0;
   return (
-    <div className="mooncake-progress-line">
-      <div className="mooncake-progress-bar">
-        <Progress value={percent} max={100} label={label} tone={percent >= 90 ? "warning" : "brand"} />
+    <div className="mooncake-capacity">
+      <div className="mooncake-progress-line">
+        <div className="mooncake-progress-bar">
+          <Progress value={percent} max={100} label={label} tone={percent >= 90 ? "warning" : "brand"} />
+        </div>
+        <span className="mooncake-progress-text">
+          {formatBytes(used)} / {formatBytes(shown)} {t("capacity.allocatable")}
+        </span>
       </div>
-      <span className="mooncake-progress-text">
-        {formatBytes(used)} / {formatBytes(capacity)} · {percent}%
-      </span>
+      {allocatable !== undefined && allocatable !== capacity && (
+        <div className="mooncake-muted">{t("capacity.registered", { amount: formatBytes(capacity) })}</div>
+      )}
     </div>
   );
 }

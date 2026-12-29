@@ -153,6 +153,11 @@ func isMasterNotFound(err error) bool {
 	return errors.As(err, &m) && m.StatusCode == http.StatusNotFound
 }
 
+func isMasterConflict(err error) bool {
+	var m *masterError
+	return errors.As(err, &m) && m.StatusCode == http.StatusConflict
+}
+
 // transient reports whether retrying the same request later can plausibly
 // succeed. Network errors, request timeouts, 408, 425, 429 and 5xx are
 // transient; other 4xx answers are the master's refusal.

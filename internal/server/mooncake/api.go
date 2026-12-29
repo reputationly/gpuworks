@@ -23,41 +23,52 @@ type statusResponse struct {
 }
 
 type poolStatusView struct {
-	Name             string    `json:"name"`
-	ProtectedNodes   []string  `json:"protected_nodes"`
-	Checked          bool      `json:"checked"`
-	Reachable        bool      `json:"reachable"`
-	LastError        string    `json:"last_error,omitempty"`
-	LastCheckedAt    time.Time `json:"last_checked_at,omitempty"`
-	LastOKAt         time.Time `json:"last_ok_at,omitempty"`
-	SegmentCount     int       `json:"segment_count"`
-	MappedSegments   int       `json:"mapped_segments"`
-	UnmappedSegments int       `json:"unmapped_segments"`
-	CapacityBytes    int64     `json:"capacity_bytes"`
-	UsedBytes        int64     `json:"used_bytes"`
-	FreeBytes        int64     `json:"free_bytes"`
+	Name               string    `json:"name"`
+	ProtectedNodes     []string  `json:"protected_nodes"`
+	Checked            bool      `json:"checked"`
+	Reachable          bool      `json:"reachable"`
+	LastError          string    `json:"last_error,omitempty"`
+	LastCheckedAt      time.Time `json:"last_checked_at,omitempty"`
+	LastOKAt           time.Time `json:"last_ok_at,omitempty"`
+	SegmentCount       int       `json:"segment_count"`
+	MappedSegments     int       `json:"mapped_segments"`
+	UnmappedSegments   int       `json:"unmapped_segments"`
+	ExternalSegments   int       `json:"external_segments"`
+	CapacityBytes      int64     `json:"capacity_bytes"`
+	AllocatableBytes   int64     `json:"allocatable_bytes"`
+	UsedBytes          int64     `json:"used_bytes"`
+	FreeBytes          int64     `json:"free_bytes"`
+	InventoryStale     bool      `json:"inventory_stale"`
+	InventoryUpdatedAt time.Time `json:"inventory_updated_at,omitempty"`
 }
 
 type inventoryGroupView struct {
-	Pool          string                 `json:"pool"`
-	NodeUUID      string                 `json:"node_uuid,omitempty"`
-	NodeName      string                 `json:"node_name,omitempty"`
-	Label         string                 `json:"label,omitempty"`
-	Managed       bool                   `json:"managed"`
-	Protected     bool                   `json:"protected,omitempty"`
-	SegmentCount  int                    `json:"segment_count"`
-	CapacityBytes int64                  `json:"capacity_bytes"`
-	UsedBytes     int64                  `json:"used_bytes"`
-	Segments      []inventorySegmentView `json:"segments"`
+	Pool             string                 `json:"pool"`
+	NodeUUID         string                 `json:"node_uuid,omitempty"`
+	NodeName         string                 `json:"node_name,omitempty"`
+	Label            string                 `json:"label,omitempty"`
+	Kind             string                 `json:"kind"`
+	Reason           string                 `json:"reason,omitempty"`
+	Managed          bool                   `json:"managed"`
+	External         bool                   `json:"external,omitempty"`
+	Protected        bool                   `json:"protected,omitempty"`
+	SegmentCount     int                    `json:"segment_count"`
+	CapacityBytes    int64                  `json:"capacity_bytes"`
+	AllocatableBytes int64                  `json:"allocatable_bytes"`
+	UsedBytes        int64                  `json:"used_bytes"`
+	Segments         []inventorySegmentView `json:"segments"`
 }
 
 type inventorySegmentView struct {
-	Name          string `json:"name"`
-	Status        string `json:"status"`
-	CapacityBytes int64  `json:"capacity_bytes"`
-	UsedBytes     int64  `json:"used_bytes"`
-	ClientID      string `json:"client_id,omitempty"`
-	EndpointHost  string `json:"endpoint_host,omitempty"`
+	Name             string `json:"name"`
+	Status           string `json:"status"`
+	Kind             string `json:"kind"`
+	Reason           string `json:"reason,omitempty"`
+	CapacityBytes    int64  `json:"capacity_bytes"`
+	AllocatableBytes int64  `json:"allocatable_bytes"`
+	UsedBytes        int64  `json:"used_bytes"`
+	ClientID         string `json:"client_id,omitempty"`
+	EndpointHost     string `json:"endpoint_host,omitempty"`
 }
 
 type taskView struct {
@@ -228,12 +239,16 @@ func (m *Module) poolStatuses(snapshot *inventorySnapshot) []poolStatusView {
 				view.SegmentCount = inv.SegmentCount
 				view.MappedSegments = inv.MappedSegments
 				view.UnmappedSegments = inv.UnmappedSegments
+				view.ExternalSegments = inv.ExternalSegments
 				view.CapacityBytes = inv.CapacityBytes
+				view.AllocatableBytes = inv.AllocatableBytes
 				view.UsedBytes = inv.UsedBytes
-				view.FreeBytes = inv.CapacityBytes - inv.UsedBytes
+				view.FreeBytes = inv.AllocatableBytes - inv.UsedBytes
 				if view.FreeBytes < 0 {
 					view.FreeBytes = 0
 				}
+				view.InventoryStale = inv.Stale
+				view.InventoryUpdatedAt = inv.RefreshedAt
 			}
 		}
 		out = append(out, view)
@@ -254,14 +269,16 @@ func inventoryViews(snapshot *inventorySnapshot, nodeUUID string) []inventoryGro
 		segments := make([]inventorySegmentView, 0, len(group.Segments))
 		for _, seg := range group.Segments {
 			segments = append(segments, inventorySegmentView{
-				Name: seg.Name, Status: seg.Status, CapacityBytes: seg.CapacityBytes, UsedBytes: seg.UsedBytes,
+				Name: seg.Name, Status: seg.Status, Kind: string(seg.Kind), Reason: seg.Reason,
+				CapacityBytes: seg.CapacityBytes, AllocatableBytes: seg.AllocatableBytes, UsedBytes: seg.UsedBytes,
 				ClientID: seg.ClientID, EndpointHost: seg.EndpointHost,
 			})
 		}
 		out = append(out, inventoryGroupView{
 			Pool: group.Pool, NodeUUID: group.NodeUUID, NodeName: group.NodeName, Label: group.Label,
-			Managed: group.Managed, Protected: group.Protected, SegmentCount: len(group.Segments),
-			CapacityBytes: group.CapacityBytes, UsedBytes: group.UsedBytes, Segments: segments,
+			Kind: string(group.Kind), Reason: group.Reason, Managed: group.Managed, External: group.External,
+			Protected: group.Protected, SegmentCount: len(group.Segments), CapacityBytes: group.CapacityBytes,
+			AllocatableBytes: group.AllocatableBytes, UsedBytes: group.UsedBytes, Segments: segments,
 		})
 	}
 	return out
@@ -286,41 +303,23 @@ func taskViewOf(t task) taskView {
 	}
 }
 
-// retryNode turns failed maintenance tasks for one node back into draining
-// tasks and wakes the controller. Only a task in the failed phase is
-// retried; a running job or a completed/restoring task is left alone.
+// retryNode moves failed tasks back to draining with a conditional update and
+// wakes the controller. A still-recorded active job id is kept, so a retry
+// cannot lose an unfinished master job or create a conflicting second one.
 func (m *Module) retryNode(_ context.Context, nodeUUID, actor string) (int, []task, error) {
 	unlock := m.locks.lock(nodeUUID)
 	defer unlock()
-	tasks, err := m.repo.tasksForNode(nodeUUID)
+	now := m.now().UTC()
+	retried, err := m.repo.retryFailedForNode(nodeUUID, actor, now)
 	if err != nil {
 		return 0, nil, err
 	}
-	now := m.now().UTC()
-	retried := 0
-	for i := range tasks {
-		t := tasks[i]
-		if t.Phase != phaseFailed {
-			continue
-		}
-		t.Phase = phaseDraining
-		t.LastError = ""
-		t.JobStartedAt = nil
-		if t.JobID != "" {
-			t.LastJobID = t.JobID
-			t.JobID = ""
-		}
-		if actor != "" {
-			t.Actor = actor
-		}
-		if err := m.repo.saveTask(t, "retry_requested", "operator retried Mooncake maintenance", now); err != nil {
-			return retried, nil, err
-		}
-		tasks[i] = t
-		retried++
-	}
 	if retried > 0 {
 		m.signal()
+	}
+	tasks, err := m.repo.tasksForNode(nodeUUID)
+	if err != nil {
+		return retried, nil, err
 	}
 	return retried, tasks, nil
 }

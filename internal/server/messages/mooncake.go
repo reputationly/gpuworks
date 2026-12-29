@@ -21,4 +21,8 @@ const (
 	// ErrorMooncakeNoFailedTask: an operator asked to retry a node whose
 	// Mooncake maintenance has no failed drain to retry.
 	ErrorMooncakeNoFailedTask = "MOONCAKE_NO_FAILED_TASK"
+	// ErrorMooncakeOwnershipUnknown: a pool contains a segment with no
+	// unambiguous GPUWorks owner and no explicit foreign declaration. The node
+	// is retained until the operator fixes node_segments or foreign_segments.
+	ErrorMooncakeOwnershipUnknown = "MOONCAKE_SEGMENT_OWNERSHIP_UNKNOWN"
 )

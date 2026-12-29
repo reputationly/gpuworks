@@ -29,6 +29,8 @@ type Module struct {
 	health      map[string]poolHealth
 	nodeMu      sync.Mutex
 	nodes       map[string]nodeInfo
+	actorMu     sync.Mutex
+	actors      map[string]string
 	nodeFacts   func(context.Context) ([]nodeInfo, error)
 	inventoryMu sync.RWMutex
 	inventory   *inventorySnapshot
@@ -40,6 +42,7 @@ func New() *Module {
 	return &Module{
 		kick: make(chan struct{}, 1), now: func() time.Time { return time.Now().UTC() },
 		health: map[string]poolHealth{},
+		actors: map[string]string{},
 	}
 }
 
@@ -67,6 +70,9 @@ func (m *Module) Init(_ context.Context, h *app.Host) error {
 	}
 	if m.nodes == nil {
 		m.nodes = map[string]nodeInfo{}
+	}
+	if m.actors == nil {
+		m.actors = map[string]string{}
 	}
 	cfg := defaultConfig()
 	if err := h.Section(&cfg); err != nil {
@@ -199,34 +205,39 @@ func (m *Module) forgetNode(uuid string) {
 	delete(m.nodes, uuid)
 }
 
+func (m *Module) rememberActor(uuid, actor string) {
+	if uuid == "" || actor == "" {
+		return
+	}
+	m.actorMu.Lock()
+	defer m.actorMu.Unlock()
+	if m.actors == nil {
+		m.actors = map[string]string{}
+	}
+	m.actors[uuid] = actor
+}
+
+func (m *Module) forgetActor(uuid string) {
+	m.actorMu.Lock()
+	defer m.actorMu.Unlock()
+	delete(m.actors, uuid)
+}
+
+func (m *Module) actorFor(uuid string) string {
+	m.actorMu.Lock()
+	defer m.actorMu.Unlock()
+	return m.actors[uuid]
+}
+
 func (m *Module) poolHealth(name string) poolHealth {
 	m.healthMu.Lock()
 	defer m.healthMu.Unlock()
 	return m.health[name]
 }
 
-// reconcileAll reads every task fresh, then converges each one. Per-node
-// reconciliation is serialized, so a lifecycle hook and the ticker never
-// drive the same task at once.
-func (m *Module) reconcileAll(ctx context.Context) {
-	m.refreshInventories(ctx)
-	tasks, err := m.repo.listTasks()
-	if err != nil {
-		m.log.Warn("mooncake reconciliation could not read maintenance tasks", "err", err)
-		return
-	}
-	for _, t := range tasks {
-		if ctx.Err() != nil {
-			return
-		}
-		if err := m.reconcileTask(ctx, t.NodeUUID, t.PoolName); err != nil {
-			m.log.Warn("mooncake reconciliation failed", "node_uuid", t.NodeUUID, "pool", t.PoolName, "err", err)
-		}
-	}
-}
-
-// nodeLocks serializes state-machine work per node across the reconcile
-// loop, scheduling hooks and stop-gate checks.
+// nodeLocks serializes master-visible state-machine work per node between
+// the reconcile loop, restore/retry transitions and stop-gate checks.
+// Scheduling and deletion observers do not take it.
 type nodeLocks struct {
 	mu sync.Mutex
 	by map[string]*sync.Mutex

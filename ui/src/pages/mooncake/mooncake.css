@@ -30,6 +30,17 @@
   color: var(--fg-danger, #cf1322);
 }
 
+.mooncake-warning-text {
+  color: var(--fg-warning, #d48806);
+  font-size: 12px;
+}
+
+.mooncake-capacity {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .mooncake-progress {
   display: flex;
   flex-direction: column;

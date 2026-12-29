@@ -16,7 +16,7 @@
     "draining": "Draining",
     "drained": "Drained",
     "failed": "Failed",
-    "restoring": "Restoring"
+    "restoring": "Restoring / remount"
   },
   "pools": {
     "title": "Mooncake pools",
@@ -29,7 +29,9 @@
     "protected": "Protected nodes",
     "segments": "Segments",
     "usage": "Pool usage",
-    "unmapped": "{{count}} unmapped",
+    "unmapped": "{{count}} unclassified",
+    "external": "{{count}} declared external",
+    "stale": "Showing last known data; master is currently unreachable",
     "count": "{{count}}",
     "lastError": "Last error",
     "empty": "No Mooncake pools are configured."
@@ -61,6 +63,7 @@
     "drained": "Drained",
     "failed": "Failed",
     "restoring": "Restoring",
+    "awaiting_remount": "Awaiting remount",
     "unknown": "Unknown"
   },
   "jobState": {
@@ -85,7 +88,7 @@
   },
   "inventory": {
     "title": "Node-local Mooncake pools",
-    "description": "Segments registered by each node in the shared pool. Unmanaged segments are read-only.",
+    "description": "Segments registered by each node. Unknown ownership blocks removal; declared external segments are read-only.",
     "refreshedAt": "Updated {{time}}",
     "empty": "No mounted segments are reported by the master.",
     "node": "Node / local pool",
@@ -93,8 +96,13 @@
     "segments": "Segments",
     "usage": "Capacity usage",
     "segmentCount": "{{count}} segment(s)",
-    "unmanaged": "Unmanaged",
+    "unknown": "Unknown owner",
+    "external": "Declared external",
     "protected": "Protected"
+  },
+  "capacity": {
+    "allocatable": "allocatable",
+    "registered": "Registered capacity {{amount}}"
   },
   "detail": {
     "title": "Mooncake maintenance",
@@ -107,6 +115,8 @@
     "currentJob": "Current job",
     "lastJob": "Last job",
     "lastError": "Last error",
+    "awaitingRemountTitle": "Waiting for the Mooncake client to remount",
+    "awaitingRemountWarning": "The master cannot change DRAINED back to OK. Restart or remount mooncake_client; the task finishes when the segment reports OK.",
     "jobMessage": "Master message",
     "segments": "Segments",
     "segmentName": "Segment",
@@ -133,6 +143,7 @@
     "restore_requested": "Restore requested",
     "drain_job_created": "Drain job created",
     "drain_job_succeeded": "Drain job succeeded",
+    "drain_job_lost": "Drain job no longer found on master",
     "drain_failed": "Drain failed",
     "drain_completed": "Drain completed",
     "draining_reapplied": "Draining reapplied",
@@ -140,6 +151,10 @@
     "new_segments_detected": "New segments detected",
     "retry_requested": "Retry requested",
     "restored": "Restored",
+    "restore_canceled": "Drain job canceled for restore",
+    "restore_job_terminal": "Drain job was already terminal",
+    "restore_job_lost": "Drain job no longer found for restore",
+    "awaiting_remount": "Awaiting client remount",
     "node_removed": "Node removed"
   },
   "nodeCard": {
@@ -148,6 +163,7 @@
     "protected": "Protected: not drained or uninstalled by Mooncake governance.",
     "capacityTitle": "Node-local capacity",
     "noTask": "No active Mooncake maintenance for this node.",
+    "awaitingRemount": "Waiting for mooncake_client to remount.",
     "open": "Open Mooncake",
     "retry": "Retry drain",
     "retrySuccess": "Mooncake drain retry requested",

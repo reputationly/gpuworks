@@ -42,6 +42,11 @@ export default function TaskDetail({
         {task.last_error && (
           <Notice tone="danger" title={t("detail.lastError")}>{task.last_error}</Notice>
         )}
+        {task.phase === "awaiting_remount" && (
+          <Notice tone="info" title={t("detail.awaitingRemountTitle")}>
+            {t("detail.awaitingRemountWarning")}
+          </Notice>
+        )}
         <DetailList>
           <DetailListItem>
             <DetailListLabel>{t("detail.node")}</DetailListLabel>

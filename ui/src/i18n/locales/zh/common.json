@@ -1507,7 +1507,8 @@
     "MOONCAKE_DRAIN_PENDING": "Mooncake 仍在排空该节点上的 segment。请等待排空任务成功后重试。",
     "MOONCAKE_DRAIN_FAILED": "该节点的 Mooncake 排空失败：{{error}}。请修复原因后在 Mooncake 页面重试。",
     "MOONCAKE_MASTER_UNAVAILABLE": "无法向 Mooncake master 核实该节点状态，节点已保留：{{error}}",
-    "MOONCAKE_NO_FAILED_TASK": "该节点没有可重试的失败 Mooncake 排空任务。"
+    "MOONCAKE_NO_FAILED_TASK": "该节点没有可重试的失败 Mooncake 排空任务。",
+    "MOONCAKE_SEGMENT_OWNERSHIP_UNKNOWN": "Mooncake 存在无法归属的 segment，节点已保留。请配置 node_segments，或在 foreign_segments 中声明为外部：{{error}}"
   },
   "apiErrorDetail": "{{category}}：{{detail}}",
   "checkStatus": {

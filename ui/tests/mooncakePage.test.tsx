@@ -4,7 +4,7 @@ import React from "react";
 import { I18nextProvider } from "react-i18next";
 import { createI18n, dom } from "./helpers/dom.ts";
 import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
-import type { MooncakeStatus, MooncakeTask } from "../src/api/mooncake.ts";
+import type { MooncakeInventoryGroup, MooncakeStatus, MooncakeTask } from "../src/api/mooncake.ts";
 
 Object.defineProperty(globalThis, "Document", { value: dom.window.Document, configurable: true });
 const closeChannels = trackMessageChannels();
@@ -47,17 +47,28 @@ const drainedTask = baseTask({
   segments: [{ name: "seg-b", drained: true, observed_status: "DRAINING", job_id: "job-000002", capacity_bytes: 4294967296, used_bytes: 0 }],
 });
 
+const awaitingTask = baseTask({
+  node_uuid: "node-c", node_name: "node-c", phase: "awaiting_remount", last_error: "",
+  job_id: "", job_state: "SUCCEEDED", job_succeeded: 1, job_failed: 0, job_message: "",
+  segments: [{ name: "seg-c", drained: true, observed_status: "DRAINED", job_id: "", capacity_bytes: 4294967296, used_bytes: 0 }],
+});
+
 const GIB = 1024 ** 3;
 
-const nodeGroup = {
-  pool: "primary", node_uuid: "node-a", node_name: "node-a", managed: true, protected: false,
-  segment_count: 1, capacity_bytes: 4 * GIB, used_bytes: GIB,
-  segments: [{ name: "seg-a", status: "MOUNTED", capacity_bytes: 4 * GIB, used_bytes: GIB }],
+const nodeGroup: MooncakeInventoryGroup = {
+  pool: "primary", node_uuid: "node-a", node_name: "node-a", kind: "owned", managed: true, protected: false,
+  segment_count: 1, capacity_bytes: 4 * GIB, allocatable_bytes: 4 * GIB, used_bytes: GIB,
+  segments: [{ name: "seg-a", status: "OK", kind: "owned", capacity_bytes: 4 * GIB, allocatable_bytes: 4 * GIB, used_bytes: GIB }],
 };
-const unmanagedGroup = {
-  pool: "primary", label: "198.51.100.20", managed: false, segment_count: 1,
-  capacity_bytes: 2 * GIB, used_bytes: 0,
-  segments: [{ name: "seg-unmanaged", status: "MOUNTED", capacity_bytes: 2 * GIB, used_bytes: 0 }],
+const unknownGroup: MooncakeInventoryGroup = {
+  pool: "primary", label: "seg-unmanaged", kind: "unknown", reason: "no GPUWorks node has address \"198.51.100.20\"",
+  managed: false, segment_count: 1, capacity_bytes: 2 * GIB, allocatable_bytes: 2 * GIB, used_bytes: 0,
+  segments: [{ name: "seg-unmanaged", status: "OK", kind: "unknown", capacity_bytes: 2 * GIB, allocatable_bytes: 2 * GIB, used_bytes: 0 }],
+};
+const externalGroup: MooncakeInventoryGroup = {
+  pool: "primary", label: "seg-foreign", kind: "external", reason: "declared in foreign_segments",
+  managed: false, external: true, segment_count: 1, capacity_bytes: GIB, allocatable_bytes: GIB, used_bytes: 0,
+  segments: [{ name: "seg-foreign", status: "OK", kind: "external", capacity_bytes: GIB, allocatable_bytes: GIB, used_bytes: 0 }],
 };
 
 const status = (): MooncakeStatus => ({
@@ -65,10 +76,11 @@ const status = (): MooncakeStatus => ({
   pools: [{
     name: "primary", protected_nodes: [], checked: true, reachable: true,
     last_checked_at: "2026-12-29T01:03:00Z", last_ok_at: "2026-12-29T01:03:00Z",
-    segment_count: 3, mapped_segments: 2, unmapped_segments: 1,
-    capacity_bytes: 10 * GIB, used_bytes: 3 * GIB, free_bytes: 7 * GIB,
+    segment_count: 3, mapped_segments: 1, unmapped_segments: 1,
+    external_segments: 1, capacity_bytes: 7 * GIB, allocatable_bytes: 7 * GIB,
+    used_bytes: GIB, free_bytes: 6 * GIB, inventory_stale: false, inventory_updated_at: "2026-12-29T01:03:00Z",
   }],
-  inventory: [nodeGroup, unmanagedGroup],
+  inventory: [nodeGroup, externalGroup, unknownGroup],
   inventory_refreshed_at: "2026-12-29T01:03:00Z",
   tasks: [failedTask, drainedTask],
 });
@@ -117,7 +129,8 @@ test("the Mooncake page shows pool health, maintenance tasks and a task history,
   assert.ok(screen.getAllByText("Failed").length >= 1);
   assert.ok(screen.getAllByText("Drained").length >= 1);
   assert.ok(screen.getByText("Node-local Mooncake pools"));
-  assert.ok(screen.getAllByText("Unmanaged").length >= 1);
+  assert.ok(screen.getByText("Unknown owner"));
+  assert.ok(screen.getByText("Declared external"));
   assert.ok(screen.getAllByRole("progressbar", { name: "Pool usage" }).length >= 1);
   assert.ok(screen.getAllByRole("progressbar", { name: "Capacity usage" }).length >= 1);
   assert.ok(screen.getAllByRole("button", { name: "Retry drain" }).length === 1);
@@ -158,6 +171,18 @@ test("the node detail card keeps its link and retry action local", async () => {
   assert.equal(link.getAttribute("href"), "/mooncake?node=node-a");
   fireEvent.click(screen.getByRole("button", { name: "Retry drain" }));
   await waitFor(() => assert.equal(retried, 1));
+});
+
+test("a DRAINED restore waits for the client remount and explains the step", async () => {
+  mooncakeApi.status = async () => ({ ...status(), tasks: [awaitingTask] });
+  renderPage();
+  await screen.findByText("Awaiting remount");
+  assert.ok(screen.getByText("Awaiting remount"));
+  assert.equal(screen.queryByRole("button", { name: "Retry drain" }), null);
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  await screen.findByText("Mooncake maintenance");
+  assert.ok(await screen.findByText("Waiting for the Mooncake client to remount"));
+  assert.ok(screen.getByText(/The master cannot change DRAINED back to OK/));
 });
 
 test("the page renders a load failure when the module is not enabled", async () => {

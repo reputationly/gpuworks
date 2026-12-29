@@ -61,7 +61,12 @@ export default function NodeMooncakeCard({ nodeUUID }: { nodeUUID: string }) {
                   <span>{t("inventory.segmentCount", { count: group.segment_count })}</span>
                   {group.protected && <Badge status="warning" size="sm">{t("nodeCard.protectedTag")}</Badge>}
                 </div>
-                <MooncakeCapacity used={group.used_bytes} capacity={group.capacity_bytes} label={t("inventory.usage")} />
+                <MooncakeCapacity
+                  used={group.used_bytes}
+                  capacity={group.capacity_bytes}
+                  allocatable={group.allocatable_bytes}
+                  label={t("inventory.usage")}
+                />
                 {group.segment_count > 0 && (
                   <div
                     className="mooncake-muted mooncake-segment-names"
@@ -105,6 +110,9 @@ export default function NodeMooncakeCard({ nodeUUID }: { nodeUUID: string }) {
                 <div>
                   <MooncakeJobProgress task={task} compact />
                 </div>
+              )}
+              {task.phase === "awaiting_remount" && (
+                <div className="mooncake-muted">{t("nodeCard.awaitingRemount")}</div>
               )}
               {task.last_error && (
                 <div className="mooncake-muted mooncake-error-cell" title={task.last_error}>

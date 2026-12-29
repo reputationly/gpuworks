@@ -277,7 +277,13 @@ func (a *apiHandlers) deleteProviderInstance(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusServiceUnavailable, unavailable(errNoProviders))
 		return
 	}
-	err := a.d.Providers.DeleteInstanceAudited(r.Context(), a.audit(r), parseUint(chi.URLParam(r, "id")), chi.URLParam(r, "externalID"))
+	providerID := parseUint(chi.URLParam(r, "id"))
+	externalID := chi.URLParam(r, "externalID")
+	if err := a.allowProviderNodeStop(r.Context(), providerID, externalID, a.operatorName(r)); err != nil {
+		writeProviderStopErr(w, err)
+		return
+	}
+	err := a.d.Providers.DeleteInstanceAudited(r.Context(), a.audit(r), providerID, externalID)
 	if err != nil {
 		writeProviderOpErr(w, err)
 		return
@@ -307,7 +313,14 @@ func (a *apiHandlers) powerProviderInstance(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	id := parseUint(chi.URLParam(r, "id"))
-	err := a.d.Providers.Power(r.Context(), id, chi.URLParam(r, "externalID"), on)
+	externalID := chi.URLParam(r, "externalID")
+	if !on {
+		if err := a.allowProviderNodeStop(r.Context(), id, externalID, a.operatorName(r)); err != nil {
+			writeProviderStopErr(w, err)
+			return
+		}
+	}
+	err := a.d.Providers.Power(r.Context(), id, externalID, on)
 	if err != nil {
 		writeProviderOpErr(w, err)
 		return

@@ -1,6 +1,8 @@
 import { getJSON, sendJSON } from "./http";
 
-export type MooncakePhase = "draining" | "drained" | "failed" | "restoring";
+export type MooncakePhase = "draining" | "drained" | "failed" | "restoring" | "awaiting_remount";
+
+export type MooncakeOwnershipKind = "owned" | "external" | "unknown";
 
 export interface MooncakeSegment {
   name: string;
@@ -44,15 +46,22 @@ export interface MooncakePool {
   segment_count: number;
   mapped_segments: number;
   unmapped_segments: number;
+  external_segments: number;
   capacity_bytes: number;
+  allocatable_bytes: number;
   used_bytes: number;
   free_bytes: number;
+  inventory_stale: boolean;
+  inventory_updated_at?: string;
 }
 
 export interface MooncakeInventorySegment {
   name: string;
   status: string;
+  kind: MooncakeOwnershipKind;
+  reason?: string;
   capacity_bytes: number;
+  allocatable_bytes: number;
   used_bytes: number;
   client_id?: string;
   endpoint_host?: string;
@@ -63,10 +72,14 @@ export interface MooncakeInventoryGroup {
   node_uuid?: string;
   node_name?: string;
   label?: string;
+  kind: MooncakeOwnershipKind;
+  reason?: string;
   managed: boolean;
+  external?: boolean;
   protected?: boolean;
   segment_count: number;
   capacity_bytes: number;
+  allocatable_bytes: number;
   used_bytes: number;
   segments: MooncakeInventorySegment[];
 }

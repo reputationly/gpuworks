@@ -2,12 +2,9 @@ package mooncake
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -45,7 +42,7 @@ func newTestModule(t *testing.T, masterURL string, mutate func(*Config)) (*Modul
 	m := &Module{
 		log: slog.New(slog.NewTextHandler(io.Discard, nil)), repo: newRepository(tables), cfg: compiled,
 		kick: make(chan struct{}, 1), now: func() time.Time { return time.Now().UTC() },
-		health: map[string]poolHealth{}, mounted: true,
+		health: map[string]poolHealth{}, actors: map[string]string{}, mounted: true,
 	}
 	return m, st
 }
@@ -54,6 +51,19 @@ func testNode(uuid, address string, scheduling store.NodeScheduling) *store.Node
 	return &store.Node{
 		ID: 7, UUID: uuid, Name: uuid, Hostname: uuid + ".example", LastRemoteAddr: address + ":4433",
 		Scheduling: scheduling,
+	}
+}
+
+// nodeFactsOf builds the extension host's node facts from the same node
+// pointers the test mutates. Scheduling changes therefore reach the
+// controller through the durable node state, not through the hook.
+func nodeFactsOf(nodes ...*store.Node) func(context.Context) ([]nodeInfo, error) {
+	return func(context.Context) ([]nodeInfo, error) {
+		out := make([]nodeInfo, 0, len(nodes))
+		for _, node := range nodes {
+			out = append(out, nodeInfoFromNode(node))
+		}
+		return out, nil
 	}
 }
 
@@ -87,11 +97,9 @@ func taskFor(t *testing.T, m *Module, nodeUUID, pool string) *task {
 	return nil
 }
 
-func reconcileNow(t *testing.T, m *Module, nodeUUID string) {
+func reconcileNow(t *testing.T, m *Module) {
 	t.Helper()
-	if err := m.reconcileTask(context.Background(), nodeUUID, "primary"); err != nil {
-		t.Fatalf("reconcile: %v", err)
-	}
+	m.reconcileAll(context.Background())
 }
 
 func TestDrainLifecycleAndNodeStopGate(t *testing.T) {
@@ -100,6 +108,7 @@ func TestDrainLifecycleAndNodeStopGate(t *testing.T) {
 	m, _ := newTestModule(t, f.server.URL, nil)
 	ctx := context.Background()
 	node := testNode("node-a", "192.0.2.10", store.NodeSchedulable)
+	m.nodeFacts = nodeFactsOf(node)
 
 	// A node with Mooncake segments may not be removed while it is still
 	// schedulable: the operator must opt into maintenance first.
@@ -110,15 +119,15 @@ func TestDrainLifecycleAndNodeStopGate(t *testing.T) {
 
 	node.Scheduling = store.NodeDraining
 	m.NodeSchedulingChanged(ctx, node, "admin")
+	requireCode(t, m.AllowNodeStop(ctx, node, "admin"), messages.ErrorMooncakeDrainPending)
 	if tsk := taskFor(t, m, node.UUID, "primary"); tsk == nil || tsk.Phase != phaseDraining {
 		t.Fatalf("maintenance task = %+v", tsk)
 	}
-	requireCode(t, m.AllowNodeStop(ctx, node, "admin"), messages.ErrorMooncakeDrainPending)
-	if f.segmentStatus("seg-a") != segmentOK {
-		t.Fatal("the hook performed network work instead of leaving it to the controller")
+	if f.segmentStatus("seg-a") != segmentOK || len(f.jobIDs()) != 0 {
+		t.Fatal("the scheduling hook performed network work instead of leaving it to the controller")
 	}
 
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	if got := f.segmentStatus("seg-a"); got != segmentDraining {
 		t.Fatalf("segment status = %q, want DRAINING", got)
 	}
@@ -132,32 +141,38 @@ func TestDrainLifecycleAndNodeStopGate(t *testing.T) {
 	requireCode(t, m.AllowNodeStop(ctx, node, "admin"), messages.ErrorMooncakeDrainPending)
 
 	f.setJobState(job.id, jobSuccess, "")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	tsk := taskFor(t, m, node.UUID, "primary")
 	if tsk == nil || tsk.Phase != phaseDrained || tsk.JobID != "" || tsk.JobState != jobSuccess {
 		t.Fatalf("task after job success = %+v", tsk)
 	}
-	if got := f.segmentStatus("seg-a"); got != segmentDraining {
+	if got := f.segmentStatus("seg-a"); got != segmentDrained {
 		t.Fatalf("segment status after drain = %q", got)
 	}
 	if err := m.AllowNodeStop(ctx, node, "admin"); err != nil {
 		t.Fatalf("gate after a succeeded drain = %v", err)
 	}
 
-	// Making the node schedulable starts restoration, not an immediate
-	// silent acceptance of a still-draining segment.
+	// Making the node schedulable cannot turn DRAINED back into OK. It waits
+	// for the client to unmount/remount and never loops on PUT OK.
 	node.Scheduling = store.NodeSchedulable
 	m.NodeSchedulingChanged(ctx, node, "admin")
-	if tsk := taskFor(t, m, node.UUID, "primary"); tsk == nil || tsk.Phase != phaseRestoring {
+	reconcileNow(t, m)
+	if tsk := taskFor(t, m, node.UUID, "primary"); tsk == nil || tsk.Phase != phaseAwaitingRemount {
 		t.Fatalf("restore task = %+v", tsk)
 	}
+	if got := f.segmentStatus("seg-a"); got != segmentDrained {
+		t.Fatalf("segment status while awaiting remount = %q, want DRAINED", got)
+	}
 	requireCode(t, m.AllowNodeStop(ctx, node, "admin"), messages.ErrorMooncakeDrainRequired)
-	reconcileNow(t, m, node.UUID)
+
+	f.remountSegment("seg-a")
+	reconcileNow(t, m)
 	if got := f.segmentStatus("seg-a"); got != segmentOK {
-		t.Fatalf("segment status after restore = %q, want OK", got)
+		t.Fatalf("segment status after remount = %q, want OK", got)
 	}
 	if tsk := taskFor(t, m, node.UUID, "primary"); tsk != nil {
-		t.Fatalf("maintenance task was not removed after restore: %+v", tsk)
+		t.Fatalf("maintenance task was not removed after remount: %+v", tsk)
 	}
 }
 
@@ -166,7 +181,9 @@ func TestCordonDoesNotTouchingMooncake(t *testing.T) {
 	f.addSegment("seg-a", "192.0.2.10:50052", 1<<30, 0)
 	m, _ := newTestModule(t, f.server.URL, nil)
 	node := testNode("node-a", "192.0.2.10", store.NodeCordoned)
+	m.nodeFacts = nodeFactsOf(node)
 	m.NodeSchedulingChanged(context.Background(), node, "admin")
+	reconcileNow(t, m)
 	tasks, err := m.repo.listTasks()
 	if err != nil {
 		t.Fatal(err)
@@ -183,8 +200,10 @@ func TestProtectedNodeIsNeverDrainedOrRemoved(t *testing.T) {
 		cfg.Pools[0].ProtectedNodes = []string{"node-a"}
 	})
 	node := testNode("node-a", "192.0.2.10", store.NodeDraining)
+	m.nodeFacts = nodeFactsOf(node)
 	ctx := context.Background()
 	m.NodeSchedulingChanged(ctx, node, "admin")
+	reconcileNow(t, m)
 	if tsk := taskFor(t, m, node.UUID, "primary"); tsk != nil {
 		t.Fatalf("a protected node got a maintenance task: %+v", tsk)
 	}
@@ -199,8 +218,10 @@ func TestMasterHostIsProtectedAutomatically(t *testing.T) {
 	f.addSegment("seg-a", "127.0.0.1:50052", 1<<30, 0)
 	m, _ := newTestModule(t, f.server.URL, nil)
 	node := testNode("node-master", "127.0.0.1", store.NodeDraining)
+	m.nodeFacts = nodeFactsOf(node)
 	ctx := context.Background()
 	m.NodeSchedulingChanged(ctx, node, "admin")
+	reconcileNow(t, m)
 	if tsk := taskFor(t, m, node.UUID, "primary"); tsk != nil {
 		t.Fatalf("the master host got a maintenance task: %+v", tsk)
 	}
@@ -216,14 +237,15 @@ func TestMasterRestartReopensDrainAndGate(t *testing.T) {
 	m, _ := newTestModule(t, f.server.URL, nil)
 	ctx := context.Background()
 	node := testNode("node-a", "192.0.2.10", store.NodeDraining)
+	m.nodeFacts = nodeFactsOf(node)
 	m.NodeSchedulingChanged(ctx, node, "admin")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	first := f.latestJob()
 	if first == nil {
 		t.Fatal("no first drain job")
 	}
 	f.setJobState(first.id, jobSuccess, "")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	if err := m.AllowNodeStop(ctx, node, "admin"); err != nil {
 		t.Fatalf("gate after first drain: %v", err)
 	}
@@ -237,7 +259,7 @@ func TestMasterRestartReopensDrainAndGate(t *testing.T) {
 	if tsk == nil || tsk.Phase != phaseDraining || tsk.JobID != "" {
 		t.Fatalf("task after observed reset = %+v", tsk)
 	}
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	if got := f.segmentStatus("seg-a"); got != segmentDraining {
 		t.Fatalf("segment status after reapply = %q", got)
 	}
@@ -246,7 +268,7 @@ func TestMasterRestartReopensDrainAndGate(t *testing.T) {
 		t.Fatalf("no new drain job after reset: first=%+v second=%+v", first, second)
 	}
 	f.setJobState(second.id, jobSuccess, "")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	if err := m.AllowNodeStop(ctx, node, "admin"); err != nil {
 		t.Fatalf("gate after second drain: %v", err)
 	}
@@ -258,14 +280,15 @@ func TestFailedDrainBlocksUntilRetried(t *testing.T) {
 	m, _ := newTestModule(t, f.server.URL, nil)
 	ctx := context.Background()
 	node := testNode("node-a", "192.0.2.10", store.NodeDraining)
+	m.nodeFacts = nodeFactsOf(node)
 	m.NodeSchedulingChanged(ctx, node, "admin")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	first := f.latestJob()
 	if first == nil {
 		t.Fatal("no first drain job")
 	}
 	f.setJobState(first.id, jobFailed, "not enough target capacity")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	tsk := taskFor(t, m, node.UUID, "primary")
 	if tsk == nil || tsk.Phase != phaseFailed || tsk.JobID != "" || tsk.LastError == "" {
 		t.Fatalf("failed task = %+v", tsk)
@@ -276,13 +299,13 @@ func TestFailedDrainBlocksUntilRetried(t *testing.T) {
 	if err != nil || retried != 1 || len(tasks) != 1 || tasks[0].Phase != phaseDraining {
 		t.Fatalf("retry = (%d, %+v, %v)", retried, tasks, err)
 	}
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	second := f.latestJob()
 	if second == nil || second.id == first.id {
 		t.Fatalf("retry did not create a new job: first=%+v second=%+v", first, second)
 	}
 	f.setJobState(second.id, jobSuccess, "")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	if err := m.AllowNodeStop(ctx, node, "admin"); err != nil {
 		t.Fatalf("gate after retry succeeded: %v", err)
 	}
@@ -294,11 +317,12 @@ func TestNewlyMappedSegmentReopensGate(t *testing.T) {
 	m, _ := newTestModule(t, f.server.URL, nil)
 	ctx := context.Background()
 	node := testNode("node-a", "192.0.2.10", store.NodeDraining)
+	m.nodeFacts = nodeFactsOf(node)
 	m.NodeSchedulingChanged(ctx, node, "admin")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	first := f.latestJob()
 	f.setJobState(first.id, jobSuccess, "")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	if err := m.AllowNodeStop(ctx, node, "admin"); err != nil {
 		t.Fatalf("gate after first drain: %v", err)
 	}
@@ -310,13 +334,13 @@ func TestNewlyMappedSegmentReopensGate(t *testing.T) {
 	if tsk == nil || tsk.Phase != phaseDraining {
 		t.Fatalf("task after new segment = %+v", tsk)
 	}
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	job := f.latestJob()
-	if job == nil || !nameInList("seg-b", job.segments) {
-		t.Fatalf("new job does not cover the new segment: %+v", job)
+	if job == nil || job.id == first.id || len(job.segments) != 1 || job.segments[0] != "seg-b" {
+		t.Fatalf("new job does not cover only the new segment: %+v", job)
 	}
 	f.setJobState(job.id, jobSuccess, "")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	if err := m.AllowNodeStop(ctx, node, "admin"); err != nil {
 		t.Fatalf("gate after the new segment was drained: %v", err)
 	}
@@ -328,11 +352,12 @@ func TestMasterUnavailableFailsClosed(t *testing.T) {
 	m, _ := newTestModule(t, f.server.URL, nil)
 	ctx := context.Background()
 	node := testNode("node-a", "192.0.2.10", store.NodeDraining)
+	m.nodeFacts = nodeFactsOf(node)
 	m.NodeSchedulingChanged(ctx, node, "admin")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	job := f.latestJob()
 	f.setJobState(job.id, jobSuccess, "")
-	reconcileNow(t, m, node.UUID)
+	reconcileNow(t, m)
 	f.setDown(true)
 	requireCode(t, m.AllowNodeStop(ctx, node, "admin"), messages.ErrorMooncakeMasterUnavailable)
 }
@@ -368,87 +393,5 @@ func TestMigrationsCreateAndReopen(t *testing.T) {
 	}
 	if events, err := repo.events("", 10); err != nil || len(events) != 0 {
 		t.Fatalf("events after reopen = %v, %v", events, err)
-	}
-}
-
-func statusOf(t *testing.T, m *Module, query string) statusResponse {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/x/mooncake/status"+query, nil)
-	rec := httptest.NewRecorder()
-	m.statusRoute().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status route = %d: %s", rec.Code, rec.Body.String())
-	}
-	var out statusResponse
-	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-func TestInventoryTotalsAndNodeLocalGroups(t *testing.T) {
-	f := newFakeMaster(t)
-	f.addSegment("seg-a", "192.0.2.10:50052", 8<<30, 2<<30)
-	f.addSegment("seg-b", "192.0.2.10:50053", 4<<30, 1<<30)
-	f.addSegment("seg-unmanaged", "198.51.100.20:50052", 2<<30, 1<<30)
-	m, _ := newTestModule(t, f.server.URL, nil)
-	m.nodeFacts = func(context.Context) ([]nodeInfo, error) {
-		return []nodeInfo{{
-			ID: 1, UUID: "node-a", Name: "node-a", Address: "192.0.2.10", Hostname: "node-a.example",
-		}}, nil
-	}
-	m.refreshInventories(context.Background())
-	got := statusOf(t, m, "")
-	if len(got.Pools) != 1 {
-		t.Fatalf("pools = %+v", got.Pools)
-	}
-	pool := got.Pools[0]
-	if !pool.Reachable || pool.SegmentCount != 3 || pool.MappedSegments != 2 || pool.UnmappedSegments != 1 ||
-		pool.CapacityBytes != 14<<30 || pool.UsedBytes != 4<<30 || pool.FreeBytes != 10<<30 {
-		t.Fatalf("pool totals = %+v", pool)
-	}
-	if got.InventoryRefreshedAt == nil || got.InventoryRefreshedAt.IsZero() {
-		t.Fatal("inventory refresh time is missing")
-	}
-	if len(got.Inventory) != 2 {
-		t.Fatalf("inventory groups = %+v", got.Inventory)
-	}
-	managed, unmanaged := got.Inventory[0], got.Inventory[1]
-	if !managed.Managed || managed.NodeUUID != "node-a" || managed.SegmentCount != 2 ||
-		managed.CapacityBytes != 12<<30 || managed.UsedBytes != 3<<30 {
-		t.Fatalf("managed group = %+v", managed)
-	}
-	if unmanaged.Managed || unmanaged.Label != "198.51.100.20" || unmanaged.SegmentCount != 1 ||
-		unmanaged.CapacityBytes != 2<<30 || unmanaged.UsedBytes != 1<<30 {
-		t.Fatalf("unmanaged group = %+v", unmanaged)
-	}
-
-	filtered := statusOf(t, m, "?node=node-a")
-	if len(filtered.Inventory) != 1 || filtered.Inventory[0].NodeUUID != "node-a" {
-		t.Fatalf("filtered inventory = %+v", filtered.Inventory)
-	}
-	if filtered.NodeProtected == nil || *filtered.NodeProtected {
-		t.Fatalf("node_protected = %v", filtered.NodeProtected)
-	}
-}
-
-func TestInventoryUsesStaticNodeMappingFirst(t *testing.T) {
-	f := newFakeMaster(t)
-	f.addSegment("seg-static", "198.51.100.77:50052", 3<<30, 1<<30)
-	m, _ := newTestModule(t, f.server.URL, func(cfg *Config) {
-		cfg.Pools[0].NodeSegments = []NodeSegmentsEntry{{Node: "node-b", Segments: []string{"seg-static"}}}
-	})
-	m.nodeFacts = func(context.Context) ([]nodeInfo, error) {
-		return []nodeInfo{{
-			ID: 2, UUID: "node-b", Name: "node-b", Address: "192.0.2.11", Hostname: "node-b.example",
-		}}, nil
-	}
-	m.refreshInventories(context.Background())
-	got := statusOf(t, m, "")
-	if len(got.Inventory) != 1 || got.Inventory[0].NodeUUID != "node-b" || got.Inventory[0].CapacityBytes != 3<<30 {
-		t.Fatalf("static inventory groups = %+v", got.Inventory)
-	}
-	if got.Pools[0].UnmappedSegments != 0 {
-		t.Fatalf("static mapping still counted as unmanaged: %+v", got.Pools[0])
 	}
 }

@@ -1,6 +1,7 @@
 package mooncake
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -24,6 +25,10 @@ const (
 	// phaseRestoring: the operator made the node schedulable again. Segments
 	// are being returned to OK and no stop gate is open.
 	phaseRestoring phase = "restoring"
+	// phaseAwaitingRemount: the client must unmount/remount a DRAINED segment.
+	// The status API cannot move DRAINED back to OK, so the controller waits
+	// for the segment to be observed OK again and never loops on PUT OK.
+	phaseAwaitingRemount phase = "awaiting_remount"
 )
 
 const (
@@ -165,6 +170,8 @@ type repository struct {
 	tables *store.ExtensionTables
 }
 
+var errTaskDeleted = errors.New("mooncake: maintenance task no longer exists")
+
 func newRepository(tables *store.ExtensionTables) *repository {
 	return &repository{tables: tables}
 }
@@ -199,17 +206,39 @@ func (r *repository) listTasks() ([]task, error) {
 }
 
 func (r *repository) tasksForNode(nodeUUID string) ([]task, error) {
-	all, err := r.listTasks()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]task, 0, len(all))
-	for _, t := range all {
-		if t.NodeUUID == nodeUUID {
+	var out []task
+	err := r.tables.Read(func(db *gorm.DB) error {
+		var rows []maintenanceRow
+		if err := db.Where("node_uuid = ?", nodeUUID).Order("id").Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		ids := make([]uint, 0, len(rows))
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+		}
+		var segs []segmentRow
+		if err := db.Where("maintenance_id IN ?", ids).Order("maintenance_id, name").Find(&segs).Error; err != nil {
+			return err
+		}
+		byTask := map[uint][]taskSegment{}
+		for _, s := range segs {
+			byTask[s.MaintenanceID] = append(byTask[s.MaintenanceID], taskSegment{
+				ID: s.ID, Name: s.Name, Drained: s.Drained, JobID: s.JobID, ObservedStatus: s.ObservedStatus,
+				CapacityBytes: s.CapacityBytes, UsedBytes: s.UsedBytes,
+			})
+		}
+		out = make([]task, 0, len(rows))
+		for _, row := range rows {
+			t := taskFromRow(row)
+			t.Segments = byTask[row.ID]
 			out = append(out, t)
 		}
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 func taskFromRow(row maintenanceRow) task {
@@ -296,7 +325,14 @@ func (r *repository) saveTask(t task, action, detail string, now time.Time) erro
 		if t.ID == 0 {
 			return fmt.Errorf("mooncake: save task without id")
 		}
-		if err := tx.Model(&maintenanceRow{}).Where("id = ?", t.ID).Updates(map[string]any{
+		var count int64
+		if err := tx.Model(&maintenanceRow{}).Where("id = ?", t.ID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			return errTaskDeleted
+		}
+		updated := tx.Model(&maintenanceRow{}).Where("id = ?", t.ID).Updates(map[string]any{
 			"node_id": t.NodeID, "node_uuid": t.NodeUUID, "pool_name": t.PoolName,
 			"node_name": t.NodeName, "node_address": t.NodeAddress, "node_hostname": t.NodeHostname,
 			"phase": string(t.Phase), "job_id": t.JobID, "last_job_id": t.LastJobID,
@@ -304,8 +340,18 @@ func (r *repository) saveTask(t task, action, detail string, now time.Time) erro
 			"job_blocked": t.JobBlocked, "job_active": t.JobActive, "migrated_bytes": t.MigratedBytes,
 			"job_message": t.JobMessage, "last_error": t.LastError, "actor": t.Actor,
 			"job_started_at": t.JobStartedAt, "updated_at": now,
-		}).Error; err != nil {
-			return err
+		})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected == 0 {
+			var still int64
+			if err := tx.Model(&maintenanceRow{}).Where("id = ?", t.ID).Count(&still).Error; err != nil {
+				return err
+			}
+			if still == 0 {
+				return errTaskDeleted
+			}
 		}
 		var existing []segmentRow
 		if err := tx.Where("maintenance_id = ?", t.ID).Find(&existing).Error; err != nil {
@@ -420,6 +466,43 @@ func (r *repository) deleteTasksForNode(nodeUUID, actor, detail string, now time
 	return removed, err
 }
 
+// retryFailedForNode moves failed maintenance rows back to draining with a
+// conditional UPDATE, so a concurrent scheduling change cannot be overwritten.
+// An active job id and its start time are kept: the next reconcile must resolve
+// that job before creating another one.
+func (r *repository) retryFailedForNode(nodeUUID, actor string, now time.Time) (int, error) {
+	retried := 0
+	err := r.tables.Write(func(tx *gorm.DB) error {
+		var rows []maintenanceRow
+		if err := tx.Where("node_uuid = ? AND phase = ?", nodeUUID, string(phaseFailed)).Order("id").Find(&rows).Error; err != nil {
+			return err
+		}
+		for _, row := range rows {
+			result := tx.Model(&maintenanceRow{}).
+				Where("id = ? AND phase = ?", row.ID, string(phaseFailed)).
+				Updates(map[string]any{
+					"phase": string(phaseDraining), "last_error": "", "actor": actor, "updated_at": now,
+				})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				continue
+			}
+			if err := appendEventTx(tx, eventRow{
+				NodeUUID: row.NodeUUID, PoolName: row.PoolName, Action: "retry_requested",
+				Phase: string(phaseDraining), JobID: row.JobID, Actor: actor,
+				Detail: "operator retried Mooncake maintenance", CreatedAt: now,
+			}); err != nil {
+				return err
+			}
+			retried++
+		}
+		return nil
+	})
+	return retried, err
+}
+
 func (r *repository) events(nodeUUID string, limit int) ([]event, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
@@ -450,9 +533,13 @@ func (r *repository) events(nodeUUID string, limit int) ([]event, error) {
 // at the lifecycle hook so the controller's table needs no foreign key into
 // core node rows.
 type nodeInfo struct {
-	ID       uint
-	UUID     string
-	Name     string
-	Address  string
-	Hostname string
+	ID      uint
+	UUID    string
+	Name    string
+	Address string
+	// Addresses are all control-plane observed host addresses for the node.
+	// Address is the first one, kept for the maintenance row's display field.
+	Addresses  []string
+	Hostname   string
+	Scheduling store.NodeScheduling
 }

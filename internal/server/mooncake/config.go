@@ -39,8 +39,11 @@ type Config struct {
 }
 
 // PoolConfig describes one Mooncake master and the nodes it may govern. A
-// segment belongs to a GPUWorks node only when it matches the node's observed
-// addresses or when the node is mapped statically below.
+// segment belongs to a GPUWorks node only when the node is mapped statically
+// below, or when its endpoint host matches exactly one GPUWorks node and the
+// pool does not declare it foreign. Unmatched, ambiguous and conflicting
+// segments are unknown: they are shown, never operated on, and block node
+// removal while governance is enforced.
 type PoolConfig struct {
 	Name           string              `yaml:"name"`
 	MasterURL      string              `yaml:"master_url"`
@@ -50,10 +53,15 @@ type PoolConfig struct {
 	TargetSegments []string            `yaml:"target_segments"`
 	ProtectedNodes []string            `yaml:"protected_nodes"`
 	NodeSegments   []NodeSegmentsEntry `yaml:"node_segments"`
+	// ForeignSegments are segment names this pool explicitly declares as not
+	// governed by GPUWorks (another tenant or client). They are shown as
+	// declared external, are never drained, and do not block node removal.
+	ForeignSegments []string `yaml:"foreign_segments"`
 }
 
-// NodeSegmentsEntry is a static fallback mapping for a node whose segment
-// te_endpoint cannot be matched to its GPUWorks addresses.
+// NodeSegmentsEntry declares segment ownership for a node. A static mapping
+// wins over te_endpoint address matching, including for a segment whose
+// endpoint happens to match another node.
 type NodeSegmentsEntry struct {
 	Node     string   `yaml:"node"`
 	Segments []string `yaml:"segments"`
@@ -66,14 +74,16 @@ type compiledConfig struct {
 }
 
 type pool struct {
-	name           string
-	masterURL      *url.URL
-	client         *masterClient
-	drainTimeout   time.Duration
-	maxConcurrency int
-	targetSegments []string
-	protected      map[string]bool
-	nodeSegments   map[string][]string
+	name            string
+	masterURL       *url.URL
+	client          *masterClient
+	drainTimeout    time.Duration
+	maxConcurrency  int
+	targetSegments  []string
+	protected       map[string]bool
+	nodeSegments    map[string][]string
+	foreignSegments []string
+	foreign         map[string]bool
 }
 
 func defaultConfig() Config {
@@ -172,6 +182,7 @@ func compilePool(pc PoolConfig) (*pool, error) {
 		protected[node] = true
 	}
 	nodeSegments := map[string][]string{}
+	segmentNode := map[string]string{}
 	for i, entry := range pc.NodeSegments {
 		node := strings.TrimSpace(entry.Node)
 		if node == "" {
@@ -188,16 +199,35 @@ func compilePool(pc PoolConfig) (*pool, error) {
 			return nil, fmt.Errorf("node_segments[%d].segments must name at least one segment", i)
 		}
 		nodeSegments[node] = segments
+		for _, segment := range segments {
+			if other, exists := segmentNode[segment]; exists && other != node {
+				return nil, fmt.Errorf("node_segments maps segment %q to both %q and %q", segment, other, node)
+			}
+			segmentNode[segment] = node
+		}
+	}
+	foreign, err := uniqueStrings(pc.ForeignSegments, "foreign_segments")
+	if err != nil {
+		return nil, err
+	}
+	foreignSet := map[string]bool{}
+	for _, segment := range foreign {
+		if node, mapped := segmentNode[segment]; mapped {
+			return nil, fmt.Errorf("foreign_segments declares segment %q, which node_segments maps to node %q", segment, node)
+		}
+		foreignSet[segment] = true
 	}
 	return &pool{
-		name:           name,
-		masterURL:      base,
-		client:         newMasterClient(base, timeout),
-		drainTimeout:   drainTimeout,
-		maxConcurrency: concurrency,
-		targetSegments: targets,
-		protected:      protected,
-		nodeSegments:   nodeSegments,
+		name:            name,
+		masterURL:       base,
+		client:          newMasterClient(base, timeout),
+		drainTimeout:    drainTimeout,
+		maxConcurrency:  concurrency,
+		targetSegments:  targets,
+		protected:       protected,
+		nodeSegments:    nodeSegments,
+		foreignSegments: foreign,
+		foreign:         foreignSet,
 	}, nil
 }
 

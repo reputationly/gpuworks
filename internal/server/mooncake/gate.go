@@ -2,6 +2,7 @@ package mooncake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -55,9 +56,16 @@ func masterUnavailableRefusal(err error) error {
 		"the Mooncake master could not be verified, so the node was retained: "+detail, errorParams(detail), err)
 }
 
-// checkNodeStop is the stop/uninstall gate. It is intentionally strict:
-// while the module is enabled it must be able to verify the node with every
-// configured pool. Missing reachability is not proof of safety.
+func ownershipUnknownRefusal(detail string) error {
+	return refusal(messages.ErrorMooncakeOwnershipUnknown,
+		"the node was retained because Mooncake has segments whose owner cannot be confirmed: "+detail, errorParams(detail), nil)
+}
+
+// checkNodeStop is the stop/uninstall gate. It reads every configured pool
+// and uses the one ownership resolver shared with the UI and controller.
+// Unknown segments in any pool block removal; explicitly declared foreign
+// segments do not. A declared GPUWorks node's task is verified against the
+// same fresh listing.
 func (m *Module) checkNodeStop(ctx context.Context, node *store.Node, actor string) error {
 	if node == nil {
 		return fmt.Errorf("mooncake: node stop gate received no node")
@@ -73,11 +81,28 @@ func (m *Module) checkNodeStop(ctx context.Context, node *store.Node, actor stri
 	if err != nil {
 		return drainFailedRefusal("could not read Mooncake maintenance records: " + err.Error())
 	}
+	nodes, err := m.nodeInfos(ctx)
+	if err != nil {
+		return drainFailedRefusal("could not read node address facts: " + err.Error())
+	}
+	reads := m.readPools(ctx, nodes)
 	now := m.now().UTC()
 	for _, p := range m.cfg.pools {
 		if p.protects(info) {
 			return protectedRefusal()
 		}
+		read := readForPool(reads, p.name)
+		if read == nil {
+			continue
+		}
+		if read.Err != nil {
+			return masterUnavailableRefusal(read.Err)
+		}
+		unknown := read.Ownership.unknown()
+		if len(unknown) > 0 {
+			return ownershipUnknownRefusal(unknownDetail(p.name, unknown))
+		}
+		owned := read.Ownership.ownedBy(node.UUID)
 		var t *task
 		for i := range tasks {
 			if tasks[i].PoolName == p.name {
@@ -87,12 +112,8 @@ func (m *Module) checkNodeStop(ctx context.Context, node *store.Node, actor stri
 			}
 		}
 		if t == nil {
-			segments, err := m.segments(ctx, p)
-			if err != nil {
-				return masterUnavailableRefusal(err)
-			}
-			if len(m.discoverSegmentNames(p, info, segments)) == 0 {
-				continue // this node is not part of this pool
+			if len(owned) == 0 {
+				continue
 			}
 			if node.Scheduling != store.NodeDraining {
 				return drainRequiredRefusal()
@@ -108,50 +129,42 @@ func (m *Module) checkNodeStop(ctx context.Context, node *store.Node, actor stri
 			if node.Scheduling == store.NodeSchedulable {
 				return drainRequiredRefusal()
 			}
-			if err := m.gateVerifyDrained(ctx, p, info, t, actor, now); err != nil {
-				return err
+			if err := m.clearTaskError(t, now); err != nil && !errors.Is(err, errTaskDeleted) {
+				return drainFailedRefusal("could not record Mooncake verification: " + err.Error())
+			}
+			if err := m.reconcileDrained(info, read, t, now); err != nil {
+				if errors.Is(err, errTaskDeleted) {
+					continue
+				}
+				return drainFailedRefusal("could not record Mooncake verification: " + err.Error())
+			}
+			switch t.Phase {
+			case phaseDrained:
+				// verified; continue to the next pool
+			case phaseDraining:
+				m.signal()
+				return drainPendingRefusal()
+			case phaseFailed:
+				return drainFailedRefusal(t.LastError)
+			default:
+				return drainFailedRefusal("the Mooncake maintenance state is unknown")
 			}
 		case phaseDraining:
 			m.signal()
 			return drainPendingRefusal()
 		case phaseFailed:
 			return drainFailedRefusal(t.LastError)
-		case phaseRestoring:
+		case phaseRestoring, phaseAwaitingRemount:
+			if node.Scheduling == store.NodeDraining {
+				m.signal()
+				return drainPendingRefusal()
+			}
 			return drainRequiredRefusal()
 		default:
 			return drainFailedRefusal("the Mooncake maintenance state is unknown")
 		}
 	}
 	return nil
-}
-
-// discoverSegmentNames maps one node's segments using the live master
-// listing plus the configured static fallback. A segment is included only
-// when its te_endpoint host matches one of the node's addresses, or when the
-// node's configured mapping names it. Segments of other nodes are never
-// returned.
-func (m *Module) discoverSegmentNames(p *pool, info nodeInfo, segments []Segment) []string {
-	names := map[string]bool{}
-	for _, name := range p.nodeSegments[info.UUID] {
-		if name != "" {
-			names[name] = true
-		}
-	}
-	addrs := nodeAddresses(info)
-	for _, segment := range segments {
-		if segment.Name == "" {
-			continue
-		}
-		if host := hostOnly(segment.TEEndpoint); host != "" && addrs[host] {
-			names[segment.Name] = true
-		}
-	}
-	out := make([]string, 0, len(names))
-	for name := range names {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
 }
 
 // mergeSegments adds missing names to a task's segment list. Existing rows
@@ -225,13 +238,13 @@ func detailText(segments []taskSegment) string {
 	return strings.Join(names, ", ")
 }
 
-// applyDetails refreshes capacity figures on tracked segments from a live
-// listing. Missing listing entries keep their last known figures.
-func applyDetails(segments []taskSegment, byName map[string]Segment) {
-	for i := range segments {
-		if detail, ok := byName[segments[i].Name]; ok {
-			segments[i].CapacityBytes = detail.AllocatorCapacityBytes
-			segments[i].UsedBytes = detail.AllocatorUsedBytes
+// applyListingDetails refreshes registered capacity and allocator usage on
+// tracked segments. Missing entries keep their last known figures.
+func applyListingDetails(t *task, ownership ownershipResolution) {
+	for i := range t.Segments {
+		if resolved, ok := ownership.ByName[t.Segments[i].Name]; ok {
+			t.Segments[i].CapacityBytes = resolved.Segment.SizeBytes
+			t.Segments[i].UsedBytes = resolved.Segment.AllocatorUsedBytes
 		}
 	}
 }

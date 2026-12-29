@@ -16,7 +16,7 @@
     "draining": "排空中",
     "drained": "已排空",
     "failed": "失败",
-    "restoring": "恢复中"
+    "restoring": "恢复 / 重新挂载"
   },
   "pools": {
     "title": "Mooncake 池",
@@ -29,7 +29,9 @@
     "protected": "受保护节点",
     "segments": "Segment",
     "usage": "池使用率",
-    "unmapped": "{{count}} 个未纳管",
+    "unmapped": "{{count}} 个无法归属",
+    "external": "{{count}} 个已声明外部",
+    "stale": "显示上次成功数据，当前无法访问 master",
     "count": "{{count}}",
     "lastError": "最后错误",
     "empty": "没有配置 Mooncake 池。"
@@ -61,6 +63,7 @@
     "drained": "已排空",
     "failed": "失败",
     "restoring": "恢复中",
+    "awaiting_remount": "等待重新挂载",
     "unknown": "未知"
   },
   "jobState": {
@@ -85,7 +88,7 @@
   },
   "inventory": {
     "title": "节点本地 Mooncake 容量",
-    "description": "每个节点在共享池中注册的 segment；未纳管 segment 仅只读展示。",
+    "description": "节点注册的 segment；未知归属会阻止卸载，外部段只读。",
     "refreshedAt": "更新于 {{time}}",
     "empty": "master 当前没有报告已挂载的 segment。",
     "node": "节点 / 本地池",
@@ -93,8 +96,13 @@
     "segments": "Segment",
     "usage": "容量使用",
     "segmentCount": "{{count}} 个 segment",
-    "unmanaged": "未纳管",
+    "unknown": "归属未知",
+    "external": "已声明外部",
     "protected": "受保护"
+  },
+  "capacity": {
+    "allocatable": "可分配",
+    "registered": "注册容量 {{amount}}"
   },
   "detail": {
     "title": "Mooncake 维护",
@@ -107,6 +115,8 @@
     "currentJob": "当前任务",
     "lastJob": "上次任务",
     "lastError": "最后错误",
+    "awaitingRemountTitle": "等待 Mooncake 客户端重新挂载",
+    "awaitingRemountWarning": "master 不能把 DRAINED 改回 OK。请重启或重新挂载 mooncake_client，待 segment 恢复 OK。",
     "jobMessage": "Master 消息",
     "segments": "Segment",
     "segmentName": "Segment",
@@ -133,6 +143,7 @@
     "restore_requested": "已请求恢复",
     "drain_job_created": "已创建排空任务",
     "drain_job_succeeded": "排空任务成功",
+    "drain_job_lost": "master 上已找不到排空任务",
     "drain_failed": "排空失败",
     "drain_completed": "排空完成",
     "draining_reapplied": "已重新设置排空",
@@ -140,6 +151,10 @@
     "new_segments_detected": "发现新的 segment",
     "retry_requested": "已请求重试",
     "restored": "已恢复",
+    "restore_canceled": "恢复时已取消排空任务",
+    "restore_job_terminal": "排空任务已经是终态",
+    "restore_job_lost": "恢复时已找不到排空任务",
+    "awaiting_remount": "等待客户端重新挂载",
     "node_removed": "节点已移除"
   },
   "nodeCard": {
@@ -148,6 +163,7 @@
     "protected": "受保护：Mooncake 治理不会排空或卸载此节点。",
     "capacityTitle": "节点本地容量",
     "noTask": "此节点当前没有 Mooncake 维护任务。",
+    "awaitingRemount": "等待 mooncake_client 重新挂载。",
     "open": "打开 Mooncake",
     "retry": "重试排空",
     "retrySuccess": "已请求重试 Mooncake 排空",

@@ -2,74 +2,98 @@ package mooncake
 
 import (
 	"context"
-	"fmt"
 	"time"
 )
 
-// reconcileRestoring cancels any drain still owning the segments, returns
-// each segment to OK, and deletes the task once every tracked segment is OK
-// or no longer mounted. Errors stay visible on the task and are retried; the
-// stop gate stays closed throughout.
-func (m *Module) reconcileRestoring(ctx context.Context, p *pool, t *task, now time.Time) error {
-	info := infoFromTask(*t)
-	details, err := m.segments(ctx, p)
-	if err != nil {
-		return m.recordError(t, err, now)
-	}
-	byName := segmentDetailsByName(details)
-	names := m.discoverSegmentNames(p, info, details)
-	merged, _ := mergeSegments(t.Segments, names)
+// reconcileRestoring handles both restoring and awaiting_remount. It cancels
+// any still-active drain job, returns DRAINING segments to OK, and never sends
+// PUT OK for a DRAINED segment. A DRAINED segment needs the client to unmount
+// and remount it; the task stays in awaiting_remount until Mooncake reports
+// the node's segments as OK again.
+func (m *Module) reconcileRestoring(ctx context.Context, p *pool, node nodeInfo, read *poolRead, t *task, now time.Time) error {
+	ownership := read.Ownership
+	changed := pruneUnownedSegments(t, node.UUID, ownership)
+	merged, added := mergeSegments(t.Segments, ownedSegmentNames(ownership, node.UUID))
 	t.Segments = merged
-	applyDetails(t.Segments, byName)
-	changed := false
+	changed = changed || added
+	applyListingDetails(t, ownership)
 
 	if t.JobID != "" {
 		jobID := t.JobID
 		job, err := p.client.DrainJob(ctx, jobID)
 		switch {
 		case err == nil && !job.Terminal():
-			_, cancelErr := p.client.CancelDrainJob(ctx, jobID)
-			if cancelErr != nil && !isMasterNotFound(cancelErr) {
+			if _, cancelErr := p.client.CancelDrainJob(ctx, jobID); cancelErr != nil && !isMasterNotFound(cancelErr) {
 				return m.recordError(t, cancelErr, now)
 			}
 			t.LastJobID = jobID
-			t.JobID = ""
-			t.JobStartedAt = nil
-			changed = true
+			clearJob(t, jobID)
+			if saveErr := m.repo.saveTask(*t, "restore_canceled", "drain job "+jobID+" canceled for restoration", now); saveErr != nil {
+				return saveErr
+			}
+			return nil // read the fresh post-cancel listing next tick
 		case err == nil:
 			t.LastJobID = jobID
-			t.JobID = ""
-			t.JobStartedAt = nil
-			changed = true
+			clearJob(t, jobID)
+			if saveErr := m.repo.saveTask(*t, "restore_job_terminal", "drain job "+jobID+" is already terminal", now); saveErr != nil {
+				return saveErr
+			}
+			return nil
 		case isMasterNotFound(err):
 			t.LastJobID = jobID
-			t.JobID = ""
-			t.JobStartedAt = nil
-			changed = true
+			clearJob(t, jobID)
+			if saveErr := m.repo.saveTask(*t, "restore_job_lost", "drain job "+jobID+" was not found on the master", now); saveErr != nil {
+				return saveErr
+			}
+			return nil
 		default:
 			return m.recordError(t, err, now)
 		}
 	}
 
+	awaiting := false
 	for i := range t.Segments {
 		seg := &t.Segments[i]
-		status, err := p.client.SegmentStatus(ctx, seg.Name)
-		if err != nil {
-			if isMasterNotFound(err) {
-				if seg.ObservedStatus != "ABSENT" {
-					seg.ObservedStatus = "ABSENT"
-					changed = true
-				}
-				continue
+		resolved, present := ownership.ByName[seg.Name]
+		if !present {
+			if seg.ObservedStatus != "ABSENT" {
+				seg.ObservedStatus = "ABSENT"
+				changed = true
 			}
-			return m.recordError(t, err, now)
+			continue
 		}
-		name := segmentLifecycleName(status)
+		name := listingStatusName(resolved.Segment.Status)
 		if seg.ObservedStatus != name {
 			seg.ObservedStatus = name
 			changed = true
 		}
-		if name == segmentOK {
+		switch name {
+		case segmentOK:
+			if seg.Drained {
+				seg.Drained = false
+				changed = true
+			}
+			if seg.JobID != "" {
+				seg.JobID = ""
+				changed = true
+			}
+		case segmentDraining:
+			// Normalized below, only after confirming no segment needs a
+			// client remount first.
+		default:
+			// DRAINED is the important case: the status API cannot move it
+			// to OK. UNMOUNTING family statuses are also client-owned.
+			awaiting = true
+		}
+	}
+	if awaiting {
+		return m.enterAwaitingRemount(t, changed, now)
+	}
+
+	for i := range t.Segments {
+		seg := &t.Segments[i]
+		resolved, present := ownership.ByName[seg.Name]
+		if !present || listingStatusName(resolved.Segment.Status) != segmentDraining {
 			continue
 		}
 		if _, err := p.client.SetSegmentStatus(ctx, seg.Name, segmentOK); err != nil {
@@ -78,164 +102,54 @@ func (m *Module) reconcileRestoring(ctx context.Context, p *pool, t *task, now t
 				changed = true
 				continue
 			}
+			if changed {
+				if saveErr := m.repo.saveTask(*t, "", "", now); saveErr != nil {
+					return saveErr
+				}
+			}
 			return m.recordError(t, err, now)
 		}
 		seg.ObservedStatus = segmentOK
+		seg.Drained = false
+		seg.JobID = ""
 		changed = true
 	}
-	allRestored := true
+
+	presentOK := 0
 	for _, seg := range t.Segments {
-		switch seg.ObservedStatus {
-		case segmentOK, "ABSENT":
-		default:
-			allRestored = false
+		if seg.ObservedStatus == segmentOK {
+			presentOK++
 		}
 	}
-	if allRestored {
-		clean := *t
-		clean.LastError = ""
-		return m.repo.deleteTask(clean, "restored", "Mooncake segments are back in OK", clean.Actor, now)
+	if presentOK == 0 {
+		if len(t.Segments) == 0 {
+			clean := *t
+			clean.LastError = ""
+			return m.repo.deleteTask(clean, "restored", "no Mooncake segments remain for this node", clean.Actor, now)
+		}
+		// The client may have unmounted the old segments and not mounted
+		// its replacements yet. Do not report restoration until a segment
+		// is actually back in OK.
+		return m.enterAwaitingRemount(t, changed, now)
 	}
-	if changed {
-		return m.repo.saveTask(*t, "", "", now)
-	}
-	return nil
+	clean := *t
+	clean.LastError = ""
+	return m.repo.deleteTask(clean, "restored", "Mooncake segments are back in OK", clean.Actor, now)
 }
 
-// gateVerifyDrained is the synchronous stop-gate check for a task whose
-// persisted phase is drained. It re-discovers segments and re-reads their
-// lifecycle states: a segment back in OK closes the gate and reopens the
-// maintenance task, and a newly mapped segment does the same.
-func (m *Module) gateVerifyDrained(ctx context.Context, p *pool, info nodeInfo, t *task, actor string, now time.Time) error {
-	details, err := m.segments(ctx, p)
-	if err != nil {
-		_ = m.recordError(t, err, now)
-		return masterUnavailableRefusal(err)
+func (m *Module) enterAwaitingRemount(t *task, changed bool, now time.Time) error {
+	entered := t.Phase != phaseAwaitingRemount
+	t.Phase = phaseAwaitingRemount
+	if entered {
+		changed = true
 	}
-	byName := segmentDetailsByName(details)
-	names := m.discoverSegmentNames(p, info, details)
-	merged, added := mergeSegments(t.Segments, names)
-	t.Segments = merged
-	applyDetails(t.Segments, byName)
-	if added {
-		t.Phase = phaseDraining
-		t.JobID = ""
-		t.JobStartedAt = nil
-		t.LastError = ""
-		resetJobProgress(t)
-		if actor != "" {
-			t.Actor = actor
-		}
-		if err := m.repo.saveTask(*t, "new_segments_detected", "a newly mapped segment needs draining before node removal", now); err != nil {
-			return err
-		}
-		m.signal()
-		return drainPendingRefusal()
-	}
-	changed := false
-	for i := range t.Segments {
-		seg := &t.Segments[i]
-		status, err := p.client.SegmentStatus(ctx, seg.Name)
-		if err != nil {
-			if isMasterNotFound(err) {
-				if seg.ObservedStatus != "ABSENT" {
-					seg.ObservedStatus = "ABSENT"
-					changed = true
-				}
-				if seg.Drained {
-					continue
-				}
-				t.Phase = phaseDraining
-				t.JobID = ""
-				t.LastError = ""
-				t.JobStartedAt = nil
-				resetJobProgress(t)
-				if actor != "" {
-					t.Actor = actor
-				}
-				if saveErr := m.repo.saveTask(*t, "drain_reopened", "segment "+seg.Name+" is not mounted and not proven drained", now); saveErr != nil {
-					return saveErr
-				}
-				m.signal()
-				return drainPendingRefusal()
-			}
-			if transient(err) {
-				_ = m.recordError(t, err, now)
-				return masterUnavailableRefusal(err)
-			}
-			t.Phase = phaseFailed
-			t.JobID = ""
-			t.JobStartedAt = nil
-			t.LastError = err.Error()
-			if actor != "" {
-				t.Actor = actor
-			}
-			if saveErr := m.repo.saveTask(*t, "drain_failed", t.LastError, now); saveErr != nil {
-				return saveErr
-			}
-			m.signal()
-			return drainFailedRefusal(t.LastError)
-		}
-		name := segmentLifecycleName(status)
-		if seg.ObservedStatus != name {
-			seg.ObservedStatus = name
-			changed = true
-		}
-		switch name {
-		case segmentOK:
-			seg.Drained = false
-			seg.JobID = ""
-			t.Phase = phaseDraining
-			t.JobID = ""
-			t.LastError = ""
-			t.JobStartedAt = nil
-			resetJobProgress(t)
-			if actor != "" {
-				t.Actor = actor
-			}
-			if err := m.repo.saveTask(*t, "draining_reapplied", "segment "+seg.Name+" returned to OK before node removal; draining again", now); err != nil {
-				return err
-			}
-			m.signal()
-			return drainPendingRefusal()
-		case segmentDraining:
-			if !seg.Drained {
-				t.Phase = phaseDraining
-				t.JobID = ""
-				t.JobStartedAt = nil
-				t.LastError = ""
-				resetJobProgress(t)
-				if actor != "" {
-					t.Actor = actor
-				}
-				if err := m.repo.saveTask(*t, "drain_reopened", "segment "+seg.Name+" is not proven drained", now); err != nil {
-					return err
-				}
-				m.signal()
-				return drainPendingRefusal()
-			}
-		case segmentDrained:
-			if !seg.Drained {
-				seg.Drained = true
-				changed = true
-			}
-		default:
-			t.Phase = phaseFailed
-			t.JobID = ""
-			t.JobStartedAt = nil
-			t.LastError = fmt.Sprintf("segment %s is in status %s", seg.Name, name)
-			if actor != "" {
-				t.Actor = actor
-			}
-			if err := m.repo.saveTask(*t, "drain_failed", t.LastError, now); err != nil {
-				return err
-			}
-			m.signal()
-			return drainFailedRefusal(t.LastError)
-		}
+	action, detail := "", ""
+	if entered {
+		action = "awaiting_remount"
+		detail = "segment is DRAINED or unmounting; restart or remount the Mooncake client so the segment returns to OK"
 	}
 	if changed {
-		return m.repo.saveTask(*t, "", "", now)
+		return m.repo.saveTask(*t, action, detail, now)
 	}
 	return nil
 }

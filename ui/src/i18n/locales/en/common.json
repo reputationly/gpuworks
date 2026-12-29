@@ -1507,7 +1507,8 @@
     "MOONCAKE_DRAIN_PENDING": "Mooncake is still draining segments on this node. Wait for the drain job to succeed and retry.",
     "MOONCAKE_DRAIN_FAILED": "Mooncake drain failed on this node: {{error}}. Fix the cause and retry from the Mooncake page.",
     "MOONCAKE_MASTER_UNAVAILABLE": "The Mooncake master could not be verified, so the node was retained: {{error}}",
-    "MOONCAKE_NO_FAILED_TASK": "This node has no failed Mooncake drain to retry."
+    "MOONCAKE_NO_FAILED_TASK": "This node has no failed Mooncake drain to retry.",
+    "MOONCAKE_SEGMENT_OWNERSHIP_UNKNOWN": "The node was retained because Mooncake has segments without a confirmed owner. Configure node_segments or declare them in foreign_segments: {{error}}"
   },
   "apiErrorDetail": "{{category}}: {{detail}}",
   "checkStatus": {
