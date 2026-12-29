@@ -128,6 +128,49 @@ func TestTheEngineIsAChildOfTheGatewaySpanInTheCallersTrace(t *testing.T) {
 	}
 }
 
+// A request from an upstream gateway keeps its request id beside the gateway's
+// own id; the native request id is still the one the client sees.
+func TestTheRequestRecordCarriesTheExternalRequestIDBesideTheNativeID(t *testing.T) {
+	p, _, apiKey, records := newTraceProxy(t, func(tracecontext.TraceID) bool { return false })
+	const external = "20261230070000123456789deadbeefAbCdEfGh"
+
+	rec, record := send(t, p, apiKey, records, map[string][]string{oneapiRequestIDHeader: {external}})
+	if record.ExternalRequestID != external {
+		t.Fatalf("external request id = %q, want %q", record.ExternalRequestID, external)
+	}
+	if record.ID == "" || record.ID == external {
+		t.Fatalf("native request id = %q, want a distinct gateway id", record.ID)
+	}
+	if got := rec.Header().Get("X-Request-ID"); got != record.ID {
+		t.Fatalf("response request id = %q, record = %q", got, record.ID)
+	}
+}
+
+func TestExternalRequestIDAcceptsOnlySafeValues(t *testing.T) {
+	long := strings.Repeat("a", maxExternalRequestIDLength)
+	for _, tc := range []struct {
+		name, value, want string
+	}{
+		{"empty", "", ""},
+		{"trimmed", "  newapi-1  ", "newapi-1"},
+		{"allowed punctuation", "a.b_c:d-9", "a.b_c:d-9"},
+		{"embedded space", "new api", ""},
+		{"slash", "a/b", ""},
+		{"too long", long + "a", ""},
+		{"max length", long, long},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, chatPath, nil)
+			if tc.value != "" {
+				req.Header.Set(oneapiRequestIDHeader, tc.value)
+			}
+			if got := externalRequestID(req); got != tc.want {
+				t.Fatalf("externalRequestID(%q) = %q, want %q", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
 // A request without a trace starts one: a time-ordered trace id, the random
 // flag, the sampler's decision. An invalid traceparent counts as none and
 // its tracestate is dropped with it.

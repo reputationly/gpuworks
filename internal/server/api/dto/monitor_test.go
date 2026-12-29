@@ -601,7 +601,7 @@ func TestMonitorRequestPDWireContract(t *testing.T) {
 		t.Fatalf("pd = %s", got)
 	}
 	plain, _ := json.Marshal(MonitorRequest{Segments: []MonitorRequestSegment{}})
-	if !strings.HasSuffix(string(plain), `"segments":[],"pd":null}`) {
+	if !strings.HasSuffix(string(plain), `"segments":[],"pd":null,"external_request_id":""}`) {
 		t.Fatalf("plain = %s", plain)
 	}
 }

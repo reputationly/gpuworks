@@ -20,6 +20,9 @@ export interface MonitorRequest {
   // traceparent, else one the gateway started; "" for a request recorded
   // before trace ids were.
   trace_id: string;
+  // The upstream gateway's request id (New API sends X-Oneapi-Request-Id);
+  // "" when absent, invalid, or for a live request.
+  external_request_id: string;
   deployment_id: number;
   received_ms: number;
   phase: MonitorRequestPhase;

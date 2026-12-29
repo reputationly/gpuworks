@@ -94,7 +94,7 @@ const reqColumns = `r.seq, r.id, r.ts, r.deployment_id, r.instance_uuid, r.api_k
 	r.outcome, r.finish_reason, r.usage, r.prompt_tokens, r.completion_tokens, r.cached_tokens,
 	r.reasoning_tokens, r.engine_queue_ms, r.engine_prefill_ms, r.engine_decode_ms, r.weight, r.trace_id,
 	r.pd_prefill_ms, r.pd_prefill_queue_ms, r.pd_prefill_compute_ms, r.pd_prefill_instance, r.pd_fallback,
-	r.priority_class`
+	r.priority_class, r.external_request_id`
 
 func scanRequest(rows *sql.Rows, seq *int64) (uxrecord.Request, error) {
 	var r uxrecord.Request
@@ -108,7 +108,7 @@ func scanRequest(rows *sql.Rows, seq *int64) (uxrecord.Request, error) {
 		&r.CompletionTokens, &r.CachedTokens, &r.ReasoningTokens, &r.EngineQueueMS,
 		&r.EnginePrefillMS, &r.EngineDecodeMS, &r.Weight, &trace,
 		&pd.PrefillMS, &pd.PrefillQueueMS, &pd.PrefillComputeMS, &pd.PrefillInstance, &pd.Fallback,
-		&r.PriorityClass)
+		&r.PriorityClass, &r.ExternalRequestID)
 	r.Source, r.Outcome = uxrecord.Source(source), uxrecord.Outcome(outcome)
 	if len(trace) == len(r.Trace.Trace) {
 		copy(r.Trace.Trace[:], trace)

@@ -2638,8 +2638,8 @@ server 只有渠道版本更新时才标记 `update_available`。两份目录还
 | GET | `/api/v1/logs/histogram` | 时间桶 × 级别计数（同 search 过滤参数，含 `instances`，+ `bucket` 毫秒，1s–24h）。返回 `{"items": [{"start_ms", "counts": {"error": N, …}}], "total"}`；桶按 UTC 对齐。控制面集群上是每个成员计数之和，有成员没有应答时带 `partial` 与 `unavailable_members`，它的计数不在内（不是零） | JWT |
 | GET | `/api/v1/monitor/overview` | 监控中枢集群层快照（`range` ∈ `15m\|1h\|6h\|24h\|168h`，默认 `1h`，或自选时间段 `from`+`to`（见下文）；信号行（只报事实：数值、明细与近期走势，不带严重程度）、服务表（每行带 `placement`（见[服务监控返回值](#服务监控返回值)）与该部署的 `health` 健康检查，按健康状况排序：失败、超时、无可用副本、检查中、正常、未开启，同档按名称）、`state_counts`（按服务状态计数：每种状态各一项、含 0，顺序即状态摘要的顺序）、显存条、集群 tok/s、容量事件） | JWT |
 | GET | `/api/v1/monitor/deployments/{id}` | 服务监控快照；`range` 为 `15m/1h/6h/24h/168h`（默认 `1h`），也可使用 `from`+`to`。含请求、延迟、副本、`health`、供日志查询的 `log_instances`、指标来源 `sources`（engine/gateway）；PD 另有 `pd` 的降级、Prefill 统计与 `kv_transfer`。未知部署 404；已删除的部署 404 `MONITOR_DEPLOYMENT_DELETED`，`params` 含 `deployment_id`、`name`、`served_name`。见[服务监控返回值](#服务监控返回值) | JWT |
-| GET | `/api/v1/monitor/deployments/{id}/requests` | 逐请求视图：`view=live`（默认）或 `history`；`limit` 1–500（实时默认 50），可按 `key`、`instance` 筛选，历史还可按 `priority_class` 筛选。历史另支持 `range` 或成对 `from`+`to`（Unix 毫秒）、`cursor`、`min_ms/max_ms`；`results` 为 `completed/length/client_closed/interrupted/error`，多个值用逗号分隔。记录含 `result/segments/pd/trace_id`，以及 `priority_class`（网关给请求的优先级，启用前的记录和进行中的请求为空）；用 `next_cursor` 翻页。见[逐请求查询](#逐请求查询) | JWT |
-| GET | `/api/v1/monitor/requests/lookup` | 跨部署查已结束请求；`trace_id`（32 位十六进制）或 `request_id` 必须二选一。可成对传 `from`+`to`（Unix 毫秒，最多 24 小时），`limit` 1–500（默认 100）；返回 `requests/deployments/window`。未传时间时按网关 trace 时间定位或查最近 1 小时；抽样丢弃的请求查不到。见[跨部署查找请求](#跨部署查找请求) | JWT |
+| GET | `/api/v1/monitor/deployments/{id}/requests` | 逐请求视图：`view=live`（默认）或 `history`；`limit` 1–500（实时默认 50），可按 `key`、`instance` 筛选，历史还可按 `priority_class` 筛选。历史另支持 `range` 或成对 `from`+`to`（Unix 毫秒）、`cursor`、`min_ms/max_ms`；`results` 为 `completed/length/client_closed/interrupted/error`，多个值用逗号分隔。记录含 `result/segments/pd/trace_id`、`priority_class`（网关给请求的优先级，启用前的记录和进行中的请求为空）和 `external_request_id`（上游网关传入的请求 ID，如 New API 的请求 ID；未携带、格式不合法或进行中为空）；用 `next_cursor` 翻页。见[逐请求查询](#逐请求查询) | JWT |
+| GET | `/api/v1/monitor/requests/lookup` | 跨部署查已结束请求；`trace_id`（32 位十六进制）或 `request_id` 必须二选一，`request_id` 同时匹配原生请求 ID 与 `external_request_id`。可成对传 `from`+`to`（Unix 毫秒，最多 24 小时），`limit` 1–500（默认 100）；返回 `requests/deployments/window`。未传时间时按网关 trace 时间定位或查最近 1 小时；抽样丢弃的请求查不到。见[跨部署查找请求](#跨部署查找请求) | JWT |
 | GET | `/api/v1/monitor/deployments/{id}/latency` | `range` 内完整回复的端到端延迟、阶段耗时与生成速度：`requests` 为数量，`end_to_end`、`segments` 含 `mean_ms/p50_ms/p95_ms`；`speeds` 含 `prefill_tok_s/thinking_tok_s/answering_tok_s/decode_tok_s`。不受日志抽样影响。见[延迟汇总口径](#延迟汇总口径) | JWT |
 | GET | `/api/v1/monitor/deployments/{id}/signals` | 部署详情指标面板的序列：`from`（Unix 毫秒，必填）、`to`（默认现在）、`step`（如 `30s`，可省略）。兼容旧别名 `start`/`end`，可混用；同一边界同时传新旧名称时必须是相同的正数 Unix 毫秒值，否则拒绝。窗口不限于监控中枢的固定范围；窗口内点数超过 600 时 `step` 会被调大，实际值在 `step_ms`。返回 `{start_ms,end_ms,step_ms,sources,concurrency,kv,throughput}`，三组序列的 `labels.metric` 分别为 `running`/`waiting`、`usage_pct`、`prompt_tok_s`/`generation_tok_s`；`running`、`prompt_tokens`、`generation_tokens` 各自取引擎值，引擎没有数据时取网关值，`sources` 给出各取自谁，口径与服务监控的 `sources` 相同。引擎的序列带 `instance` 标签；网关按部署统计、不分实例，取自网关的序列不带该标签。`waiting` 与 `usage_pct` 只能由引擎提供。不缓存。`from`、`to`、旧别名或 `step` 非法时 400 `MONITOR_RANGE_INVALID`（`detail` 指明可接受的参数名）；未知或已删除的部署同服务监控 | JWT |
 | GET | `/api/v1/monitor/distributions` | `range` 内结束的请求分布：`input_output`（输入档 × 输出档）与 `uncached_ttft`（非缓存输入档 × 首 token 时间档）两个网格的 `{x, y, n}`，档位下界 `token_buckets` 与首 token 档上界 `ttft_bounds_ms`，`coverage` 给总请求数、带 usage 的数与报了缓存命中的数；`deployment` 可选，缺省为全集群，未知部署 404 | JWT |
@@ -2682,6 +2682,7 @@ PD 部署另返回 `pd`：
 
 `GET /api/v1/monitor/requests/lookup` 的 `trace_id`、`request_id` 必须二选一。
 trace id 为 32 位十六进制、不区分大小写，查询该 trace 的全部请求；请求 ID 查询对应请求。
+`request_id` 同时匹配 GPUWorks 原生请求 ID 与请求记录中的外部请求 ID（例如 New API 发来的 `X-Oneapi-Request-Id`）。
 只查调用方租户的请求：租户的部署（含已删除的）上的请求，以及没有选到部署就被拒绝、用租户的 API key 发出的请求（默认租户另含不带 key 的请求）；别的租户的请求查不到。
 `limit` 为 1–500，默认 100；时间范围按以下顺序确定：
 
@@ -2712,6 +2713,7 @@ trace id 为 32 位十六进制、不区分大小写，查询该 trace 的全部
 
 - `result` 是请求结果；`segments[{kind,ms,stage}]` 是阶段耗时，合计等于端到端时间或在途时长；`stage` 是该段所属的部分：`first_token`（首个 token 之前，合计等于 `ttft_ms`）、`decode` 或 `tail`；非流式回复、以及没出过 token 就结束的流式请求为空。
 - `source` 是 `api`、`playground`、`batch` 或 `evaluation`（从 server 发压的评测）。
+- `external_request_id` 是上游网关传入的请求 ID（例如 New API 的 `X-Oneapi-Request-Id`），与 GPUWorks 原生请求 ID 分开保存；未携带、不合法或请求仍在进行时为空。按请求 ID 查找时会同时匹配该字段。
 - `ttft_ms` 是收到请求到首个生成内容（含思考）的时间，非流式、仍在等首字或没出过 token 就结束时为 `null`；`tpot_ms`、`prefill_tok_s`、`decode_tok_s` 是 Decode 阶段每个输出 token 的时间与 Prefill / Decode 速度（引擎上报了 decode 耗时就用它除以输出 token 数，否则用首个到最后一个 token 的时间除以首个之后的 token 数），缺少所需数据或请求进行中时为 `null`。
   阶段名称、边界与计算方式见[请求阶段](request-timeline.md#2-阶段)。
 - `pd` 仅 PD 请求有值，其余为 `null`。包含 `prefill_instance_uuid`、`prefill_ms`、`prefill_queue_ms`、`prefill_compute_ms` 和 `fallback`；

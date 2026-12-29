@@ -278,7 +278,7 @@ func rate(v float64) *float64 {
 func recordDTO(r uxrecord.Request, names map[uint]string) dto.MonitorRequest {
 	status := r.Status
 	out := dto.MonitorRequest{
-		ID: r.ID, TraceID: r.Trace.Trace.String(), DeploymentID: r.DeploymentID, ReceivedMS: r.ReceivedMS, Phase: "done", InstanceUUID: r.InstanceUUID,
+		ID: r.ID, ExternalRequestID: r.ExternalRequestID, TraceID: r.Trace.Trace.String(), DeploymentID: r.DeploymentID, ReceivedMS: r.ReceivedMS, Phase: "done", InstanceUUID: r.InstanceUUID,
 		APIKeyID: r.APIKeyID, APIKeyName: names[r.APIKeyID], PriorityClass: r.PriorityClass, UserID: r.UserID, Source: r.Source.String(),
 		Stream: r.Stream, BodyBytes: r.BodyBytes, Images: r.Images,
 		DispatchMS: ms(r.DispatchMS), FirstByteMS: ms(r.FirstByteMS), FirstThinkMS: ms(r.FirstThinkMS),

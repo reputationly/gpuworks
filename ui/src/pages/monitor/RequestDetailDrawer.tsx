@@ -54,6 +54,11 @@ export default function RequestDetailDrawer({
                 <Text type="secondary">{t("requests.drawer.noTrace")}</Text>
               )}
             </Descriptions.Item>
+            {r.external_request_id && (
+              <Descriptions.Item label={t("requests.drawer.externalRequestId")}>
+                <Text code copyable={{ text: r.external_request_id }}>{r.external_request_id}</Text>
+              </Descriptions.Item>
+            )}
             {deployment !== undefined && (
               <Descriptions.Item label={t("requests.drawer.deployment")}>
                 {deployment.name ? (

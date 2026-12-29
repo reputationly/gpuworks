@@ -225,8 +225,9 @@ console.log(resp.choices[0].message.content);
 | trace / trace id | 一次完整追踪及其标识。上游网关、GPUWorks 和引擎沿用同一个 trace id，才能在追踪系统中关联各自的记录 |
 | span | 追踪中的一段操作。例如，GPUWorks 转发请求是一段，引擎处理请求是另一段；父子关系表示哪段操作调用了下一段 |
 | 请求 ID / `X-Request-ID` | GPUWorks 为本次请求分配的标识，通过响应头返回，也与 trace id 一起保存在请求记录中。用于在平台内查找请求；跨系统关联使用 trace id |
+| 外部请求 ID / `external_request_id` | 上游网关传入的请求 ID；目前识别 New API 发来的 `X-Oneapi-Request-Id`，保存在请求记录中，并按请求 ID 查找时匹配。不替换 GPUWorks 自己的请求 ID |
 
-客户端传入的 `X-Request-ID` 不会替换 server 分配的请求 ID。
+客户端传入的 `X-Request-ID` 不会替换 server 分配的请求 ID。`X-Oneapi-Request-Id` 的值（1–128 位字母、数字和 `._:-`）另外保存为外部请求 ID，不合法的值会被忽略。
 
 ### 如何接上调用方的追踪
 

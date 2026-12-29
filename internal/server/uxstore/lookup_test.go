@@ -92,6 +92,39 @@ func TestLookupFindsATraceAcrossDeploymentsAndDays(t *testing.T) {
 	}
 }
 
+func TestLookupFindsARequestByItsExternalRequestID(t *testing.T) {
+	c := newClock(day0)
+	s, _ := openTest(t, testOpts(c))
+	const external = "20261230070000123456789deadbeefAbCdEfGh"
+	rec := okReq("native-1", 1, ms(day0))
+	rec.ExternalRequestID = external
+	s.Observe(rec)
+	s.Observe(okReq("native-2", 1, ms(day0)+1))
+	mustSync(t, s, false)
+
+	from, to := ms(day0)-1000, ms(day0)+1000
+	got, err := lookupAll(s, LookupQuery{RequestID: " " + external + " ", FromMS: from, ToMS: to})
+	if err != nil || len(got) != 1 || got[0].ID != "native-1" || got[0].ExternalRequestID != external {
+		t.Fatalf("external request id lookup = %+v, %v", got, err)
+	}
+	got, err = lookupAll(s, LookupQuery{RequestID: "native-1", FromMS: from, ToMS: to})
+	if err != nil || len(got) != 1 || got[0].ID != "native-1" {
+		t.Fatalf("native request id lookup = %+v, %v", got, err)
+	}
+	page := allRequests(t, s, RequestQuery{DeploymentID: 1})
+	if len(page) != 2 {
+		t.Fatalf("history = %+v", page)
+	}
+	for _, r := range page {
+		if r.ID == "native-1" && r.ExternalRequestID != external {
+			t.Fatalf("history kept external request id %q, want %q", r.ExternalRequestID, external)
+		}
+		if r.ID == "native-2" && r.ExternalRequestID != "" {
+			t.Fatalf("history invented external request id %q for native-2", r.ExternalRequestID)
+		}
+	}
+}
+
 func requestIDs(rs []uxrecord.Request) string {
 	ids := make([]string, len(rs))
 	for i, r := range rs {
@@ -152,8 +185,18 @@ func TestLookupUsesTheDeploymentIndex(t *testing.T) {
 	s.Observe(okReq("r", 1, ms(day0)))
 	mustSync(t, s, false)
 	day := dayOf(ms(day0))
-	for _, match := range []string{"r.trace_id = ?", "r.id = ?"} {
-		rows, err := s.reader.Query(`EXPLAIN QUERY PLAN `+lookupSQL(day, match), 0, 1, "[1]", 0, 1, "x", "[]", true, 10)
+	for _, tc := range []struct {
+		match string
+		args  []any
+	}{
+		{"r.trace_id = ?", []any{"x"}},
+		{"r.id = ?", []any{"x"}},
+		{"(r.id = ? OR r.external_request_id = ?)", []any{"x", "x"}},
+	} {
+		args := []any{0, 1, "[1]", 0, 1}
+		args = append(args, tc.args...)
+		args = append(args, "[]", true, 10)
+		rows, err := s.reader.Query(`EXPLAIN QUERY PLAN `+lookupSQL(day, tc.match), args...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,11 +212,11 @@ func TestLookupUsesTheDeploymentIndex(t *testing.T) {
 		rows.Close()
 		joined := strings.Join(plan, " | ")
 		if !strings.Contains(joined, "USING INDEX "+reqPrefix+day+"_dep (deployment_id=? AND ts>? AND ts<?)") {
-			t.Fatalf("%s: plan = %s", match, joined)
+			t.Fatalf("%s: plan = %s", tc.match, joined)
 		}
 		for _, step := range plan {
 			if strings.HasPrefix(step, "SCAN r") {
-				t.Fatalf("%s: the request table is scanned: %s", match, joined)
+				t.Fatalf("%s: the request table is scanned: %s", tc.match, joined)
 			}
 		}
 	}

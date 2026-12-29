@@ -156,7 +156,7 @@ func TestMonitorRequestsWireJSON(t *testing.T) {
 		`"finish_reason":"stop","result":"completed","prompt_tokens":900,"cached_tokens":null,"completion_tokens":null,"reasoning_tokens":null,` +
 		`"engine_queue_ms":12,"engine_prefill_ms":null,"engine_decode_ms":null,"ttft_ms":null,"tpot_ms":null,"prefill_tok_s":null,"decode_tok_s":null,"weight":2,` +
 		`"segments":[{"kind":"gateway","ms":2.5,"stage":"first_token"},{"kind":"queue","ms":12,"stage":"first_token"}],` +
-		`"pd":{"prefill_instance_uuid":"p-1","prefill_ms":795,"prefill_queue_ms":2,"prefill_compute_ms":null,"fallback":""}}],"next_cursor":"c1",` +
+		`"pd":{"prefill_instance_uuid":"p-1","prefill_ms":795,"prefill_queue_ms":2,"prefill_compute_ms":null,"fallback":""},"external_request_id":""}],"next_cursor":"c1",` +
 		`"from_ms":1000,"to_ms":5000,"range_total":4321}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("body =\n%s\nwant\n%s", got, want)
@@ -364,7 +364,7 @@ func TestMonitorRequestLookupWireJSON(t *testing.T) {
 		`"source":"api","stream":false,"body_bytes":0,"images":0,"dispatch_ms":null,"first_byte_ms":null,"first_think_ms":null,` +
 		`"first_answer_ms":null,"last_chunk_ms":null,"end_ms":null,"events":0,"think_events":0,"max_gap_ms":null,"status":200,` +
 		`"outcome":"ok","finish_reason":"","result":"completed","prompt_tokens":null,"cached_tokens":null,"completion_tokens":null,` +
-		`"reasoning_tokens":null,"engine_queue_ms":null,"engine_prefill_ms":null,"engine_decode_ms":null,"ttft_ms":null,"tpot_ms":null,"prefill_tok_s":null,"decode_tok_s":null,"weight":1,"segments":[],"pd":null}],` +
+		`"reasoning_tokens":null,"engine_queue_ms":null,"engine_prefill_ms":null,"engine_decode_ms":null,"ttft_ms":null,"tpot_ms":null,"prefill_tok_s":null,"decode_tok_s":null,"weight":1,"segments":[],"pd":null,"external_request_id":""}],` +
 		`"deployments":[{"id":7,"name":"qwen","deleted":false},{"id":8,"name":"org/old","deleted":true}]}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Fatalf("body =\n%s\nwant\n%s", got, want)

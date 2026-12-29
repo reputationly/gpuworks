@@ -125,6 +125,12 @@ type MonitorRequest struct {
 	// its queue includes waiting for the KV, its prefill recomputes the last
 	// token.
 	PD *MonitorRequestPD `json:"pd"`
+
+	// ExternalRequestID is the upstream gateway's request id (for example
+	// New API's X-Oneapi-Request-Id), recorded beside GPUWorks' own ID.
+	// Empty when none was sent or it was not a valid value; live requests do
+	// not carry it.
+	ExternalRequestID string `json:"external_request_id"`
 }
 
 // MonitorRequestPD is a request's PD prefill stage.

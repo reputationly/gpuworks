@@ -321,8 +321,9 @@ const insertReplicaReqSQL = `INSERT OR IGNORE INTO %s (seq, id, ts, deployment_i
 	body_bytes, images, dispatch_ms, first_byte_ms, first_think_ms, first_answer_ms, last_chunk_ms, end_ms,
 	events, think_events, max_gap_ms, status, outcome, finish_reason, usage, prompt_tokens, completion_tokens,
 	cached_tokens, reasoning_tokens, engine_queue_ms, engine_prefill_ms, engine_decode_ms, weight, trace_id,
-	pd_prefill_ms, pd_prefill_queue_ms, pd_prefill_compute_ms, pd_prefill_instance, pd_fallback, priority_class)
-	VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	pd_prefill_ms, pd_prefill_queue_ms, pd_prefill_compute_ms, pd_prefill_instance, pd_fallback, priority_class,
+	external_request_id)
+	VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 
 const replaceGridSQL = `INSERT OR REPLACE INTO %s (bucket_ms, deployment_id, kind, x, y, n) VALUES (?,?,?,?,?,?)`
 const replaceCntSQL = `INSERT OR REPLACE INTO %s (bucket_ms, deployment_id, total, with_usage, with_cache) VALUES (?,?,?,?,?)`
@@ -424,7 +425,7 @@ func applyDayBatch(stmts *stmtCache, d SyncDayBatch) error {
 				r.Status, int(r.Outcome), r.FinishReason, r.Usage, r.PromptTokens, r.CompletionTokens,
 				r.CachedTokens, r.ReasoningTokens, r.EngineQueueMS, r.EnginePrefillMS, r.EngineDecodeMS,
 				r.Weight, traceBlob(r.Trace.Trace), pd.PrefillMS, pd.PrefillQueueMS, pd.PrefillComputeMS,
-				pd.PrefillInstance, pd.Fallback, r.PriorityClass); err != nil {
+				pd.PrefillInstance, pd.Fallback, r.PriorityClass, r.ExternalRequestID); err != nil {
 				return fmt.Errorf("insert replica request: %w", err)
 			}
 		}

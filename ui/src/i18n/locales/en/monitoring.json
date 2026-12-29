@@ -360,6 +360,7 @@
       "title": "Request details",
       "requestId": "Request ID",
       "traceId": "Trace ID",
+      "externalRequestId": "External request ID",
       "openTrace": "Open in the tracing backend",
       "noTrace": "None (recorded before trace ids)",
       "deployment": "Deployment",
@@ -428,8 +429,8 @@
     "stalledFor": "nothing new for {{time}}"
   },
   "lookup": {
-    "label": "Find requests by request ID or trace ID",
-    "placeholder": "Request ID / trace ID",
+    "label": "Find requests by request ID (native or external) or trace ID",
+    "placeholder": "Request ID (native or external) / trace ID",
     "title": {
       "trace": "Requests in the trace",
       "request": "Request"

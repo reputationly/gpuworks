@@ -88,6 +88,11 @@ func (o Outcome) String() string {
 type Request struct {
 	// ID is the gateway request id (the X-Request-ID the client saw).
 	ID string
+	// ExternalRequestID is the upstream gateway's request id, such as New
+	// API's X-Oneapi-Request-Id; "" when absent, invalid, or for a request
+	// that reached no upstream gateway. It is stored beside ID, never used
+	// as the gateway request id.
+	ExternalRequestID string
 	// PriorityClass is the priority class the gateway ran the request at
 	// (the class's name when it ran; "" for a request from before classes,
 	// or one refused before the gateway decided it).

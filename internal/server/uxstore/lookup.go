@@ -23,7 +23,8 @@ const (
 
 // LookupQuery finds requests by an identifier the caller holds, across
 // deployments: a trace id (every request of the trace) or a request id.
-// Exactly one of the two is set.
+// RequestID matches the gateway request id or the external request id
+// recorded from an upstream gateway. Exactly one of the two is set.
 type LookupQuery struct {
 	TraceID   tracecontext.TraceID
 	RequestID string
@@ -63,16 +64,20 @@ func (s *Store) LookupInTenant(ctx context.Context, q LookupQuery, deployments t
 		limit = DefaultLookupLimit
 	}
 	limit = min(limit, MaxLookupLimit)
-	match, value := "r.trace_id = ?", any(q.TraceID[:])
+	match := "r.trace_id = ?"
+	matchArgs := []any{q.TraceID[:]}
 	if hasID {
-		match, value = "r.id = ?", strings.TrimSpace(q.RequestID)
+		id := strings.TrimSpace(q.RequestID)
+		match, matchArgs = "(r.id = ? OR r.external_request_id = ?)", []any{id, id}
 	}
 	var out []uxrecord.Request
 	// Partitions are days of ReceivedMS read newest first, so each day's
 	// newest-first rows continue the order of the day before.
 	err := s.eachDay(ctx, q.FromMS, q.ToMS, func(day string) (string, []any) {
-		return lookupSQL(day, match), []any{floorBucket(q.FromMS), q.ToMS, idsJSON(deployments.IDs()), q.FromMS, q.ToMS, value,
-			idsJSON(keys.IDs()), keys.Keyless(), limit - len(out)}
+		args := []any{floorBucket(q.FromMS), q.ToMS, idsJSON(deployments.IDs()), q.FromMS, q.ToMS}
+		args = append(args, matchArgs...)
+		args = append(args, idsJSON(keys.IDs()), keys.Keyless(), limit-len(out))
+		return lookupSQL(day, match), args
 	}, func(rows *sql.Rows) error {
 		var seq int64
 		r, err := scanRequest(rows, &seq)

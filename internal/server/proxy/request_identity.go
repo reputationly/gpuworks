@@ -14,13 +14,18 @@ import (
 )
 
 // requestIdentity names one forwarded request: the request id the client
-// sees in X-Request-ID and the gateway's span of the request's trace (ADR
-// 0046). It is settled once, where every forwarded request passes
-// (serveSelectedTarget), so the response header, the request record, the
-// engine's traceparent and a PD prefill copy all name the same request.
+// sees in X-Request-ID, the upstream gateway's request id when it sent one,
+// and the gateway's span of the request's trace (ADR 0046). It is settled
+// once, where every forwarded request passes (serveSelectedTarget), so the
+// response header, the request record, the engine's traceparent and a PD
+// prefill copy all name the same request.
 type requestIdentity struct {
-	id    string
-	trace tracecontext.Span
+	id string
+	// externalID is the upstream gateway's request id (New API sends it as
+	// X-Oneapi-Request-Id); empty when absent or invalid. It is recorded
+	// beside the native request id, never used as it.
+	externalID string
+	trace      tracecontext.Span
 	// model is the model name the client asked for.
 	model string
 }
@@ -33,6 +38,15 @@ var identityKey identityKeyType
 const (
 	traceparentHeader = "Traceparent"
 	tracestateHeader  = "Tracestate"
+)
+
+const (
+	// oneapiRequestIDHeader carries an upstream gateway's request id. New
+	// API sends its own X-Oneapi-Request-Id so a request can be correlated
+	// across both systems.
+	oneapiRequestIDHeader = "X-Oneapi-Request-Id"
+	// maxExternalRequestIDLength bounds the recorded external id.
+	maxExternalRequestIDLength = 128
 )
 
 // SetTraceSampler wires the sampling decision for traces the gateway starts
@@ -59,9 +73,10 @@ func (p *Proxy) identify(r *http.Request, model string) (*http.Request, requestI
 		sample = nil
 	}
 	id := requestIdentity{
-		id:    requestID(r),
-		trace: tracecontext.Begin(parent, hasParent, time.Now(), sample),
-		model: model,
+		id:         requestID(r),
+		externalID: externalRequestID(r),
+		trace:      tracecontext.Begin(parent, hasParent, time.Now(), sample),
+		model:      model,
 	}
 	return r.WithContext(context.WithValue(r.Context(), identityKey, id)), id
 }
@@ -101,4 +116,26 @@ func requestID(r *http.Request) string {
 		return "proxy-unknown"
 	}
 	return "proxy-" + hex.EncodeToString(b[:])
+}
+
+// externalRequestID returns the upstream gateway's request id carried in
+// oneapiRequestIDHeader. Only ordinary identifier characters up to
+// maxExternalRequestIDLength are kept, so arbitrary client headers cannot
+// bloat the request log or inject text into it; anything else is ignored and
+// the request proceeds without an external id.
+func externalRequestID(r *http.Request) string {
+	id := strings.TrimSpace(r.Header.Get(oneapiRequestIDHeader))
+	if id == "" || len(id) > maxExternalRequestIDLength {
+		return ""
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == '-', c == '_', c == '.', c == ':':
+		default:
+			return ""
+		}
+	}
+	return id
 }

@@ -49,6 +49,7 @@ func cacheReportOmitsZero(dep *plane.Deployment) bool {
 // requestFacts is what the gateway knows about a request before its reply.
 type requestFacts struct {
 	id           string
+	externalID   string
 	trace        tracecontext.Span
 	model        string
 	deploymentID uint
@@ -79,7 +80,7 @@ func clampCount(n uint64) int32 {
 func buildRecord(f requestFacts, instanceUUID string, status int, duration time.Duration, stats responseStats, outcome uxrecord.Outcome, firstByte time.Time) uxrecord.Request {
 	dispatchMS := f.dispatchedAt.UnixMilli() - f.caller.ReceivedMS
 	rec := uxrecord.Request{
-		ID: f.id, Trace: f.trace, Model: f.model, Sampling: f.body.sampling, ReceivedMS: f.caller.ReceivedMS, DeploymentID: f.deploymentID, InstanceUUID: instanceUUID,
+		ID: f.id, ExternalRequestID: f.externalID, Trace: f.trace, Model: f.model, Sampling: f.body.sampling, ReceivedMS: f.caller.ReceivedMS, DeploymentID: f.deploymentID, InstanceUUID: instanceUUID,
 		APIKeyID: f.caller.APIKeyID, UserID: f.caller.UserID, TenantID: f.caller.TenantID, Source: f.caller.Source,
 		Path: f.path, Stream: f.body.stream || stats.events > 0, BodyBytes: f.body.bytes, Images: f.body.images,
 		DispatchMS: clampMS(dispatchMS), FirstByteMS: uxrecord.Unknown,
