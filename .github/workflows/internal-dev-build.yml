@@ -6,6 +6,11 @@ name: internal-dev-build
 # production gates. Use it for quick staging builds on any feature branch.
 on:
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Branch, tag, or commit to build'
+        required: true
+        default: 'master'
 
 permissions:
   contents: read
@@ -26,20 +31,29 @@ jobs:
       release_id: ${{ steps.meta.outputs.release_id }}
       tag: ${{ steps.meta.outputs.tag }}
       built_at: ${{ steps.meta.outputs.built_at }}
+      source_sha: ${{ steps.meta.outputs.source_sha }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 1
       - id: meta
         run: |
-          short="${GITHUB_SHA:0:8}"
+          source_sha="$(git rev-parse HEAD)"
+          short="${source_sha:0:8}"
           release_id="internal-${short}-r${GITHUB_RUN_NUMBER}"
           echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
           echo "tag=${release_id}" >> "$GITHUB_OUTPUT"
           echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "source_sha=${source_sha}" >> "$GITHUB_OUTPUT"
 
   prepare:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.source_ref }}
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -77,6 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.source_ref }}
           fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
@@ -96,7 +111,7 @@ jobs:
           GPUWORKS_RELEASE_CHANNEL: nightly
           GPUWORKS_RELEASE_OSES: linux
           GPUWORKS_RELEASE_ARCHES: ${{ matrix.arch }}
-          GPUWORKS_BUILD_COMMIT: ${{ github.sha }}
+          GPUWORKS_BUILD_COMMIT: ${{ needs.meta.outputs.source_sha }}
           GPUWORKS_BUILT_AT: ${{ needs.meta.outputs.built_at }}
       - uses: actions/upload-artifact@v5
         with:
@@ -111,7 +126,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
         with:
           pattern: internal-dist-linux-*
@@ -122,6 +136,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.meta.outputs.tag }}
           RELEASE_ID: ${{ needs.meta.outputs.release_id }}
+          SOURCE_SHA: ${{ needs.meta.outputs.source_sha }}
+          SOURCE_REF: ${{ inputs.source_ref }}
         run: |
           set -euo pipefail
           cd dist
@@ -129,13 +145,13 @@ jobs:
           cat > "$RUNNER_TEMP/internal-release-notes.md" <<EOF
           Internal GPUWorks development build for staging/testing.
 
-          - Commit: ${GITHUB_SHA}
-          - Branch: ${GITHUB_REF_NAME}
+          - Commit: ${SOURCE_SHA}
+          - Source ref: ${SOURCE_REF}
           - Build ID: ${RELEASE_ID}
           - Channel: nightly
           - This is not an upstream release and has not passed the full release gates.
           EOF
-          gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
+          gh release create "$TAG" --target "$SOURCE_SHA" --prerelease \
             --title "GPUWorks internal ${RELEASE_ID}" \
             --notes-file "$RUNNER_TEMP/internal-release-notes.md" \
             gpuworks-"${RELEASE_ID}"-linux-*.tar.gz SHA256SUMS
