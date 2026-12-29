@@ -27,6 +27,9 @@
     "unchecked": "Not checked yet",
     "lastChecked": "Last checked",
     "protected": "Protected nodes",
+    "segments": "Segments",
+    "usage": "Pool usage",
+    "unmapped": "{{count}} unmapped",
     "count": "{{count}}",
     "lastError": "Last error",
     "empty": "No Mooncake pools are configured."
@@ -70,6 +73,7 @@
     "unknown": "No job"
   },
   "segmentStatus": {
+    "MOUNTED": "Mounted",
     "OK": "OK",
     "DRAINING": "Draining",
     "DRAINED": "Drained",
@@ -78,6 +82,19 @@
     "GRACEFULLY_UNMOUNTING": "Gracefully unmounting",
     "UNMOUNTING": "Unmounting",
     "unknown": "Unknown"
+  },
+  "inventory": {
+    "title": "Node-local Mooncake pools",
+    "description": "Segments registered by each node in the shared pool. Unmanaged segments are read-only.",
+    "refreshedAt": "Updated {{time}}",
+    "empty": "No mounted segments are reported by the master.",
+    "node": "Node / local pool",
+    "pool": "Pool",
+    "segments": "Segments",
+    "usage": "Capacity usage",
+    "segmentCount": "{{count}} segment(s)",
+    "unmanaged": "Unmanaged",
+    "protected": "Protected"
   },
   "detail": {
     "title": "Mooncake maintenance",
@@ -129,6 +146,7 @@
     "title": "Mooncake",
     "protectedTag": "Protected",
     "protected": "Protected: not drained or uninstalled by Mooncake governance.",
+    "capacityTitle": "Node-local capacity",
     "noTask": "No active Mooncake maintenance for this node.",
     "open": "Open Mooncake",
     "retry": "Retry drain",

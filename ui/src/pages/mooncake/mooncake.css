@@ -70,3 +70,27 @@
   font-weight: 600;
   color: var(--fg-default);
 }
+
+.mooncake-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+
+.mooncake-section-head .mooncake-section-title {
+  margin-bottom: 2px;
+}
+
+.mooncake-section-description {
+  margin: 0;
+}
+
+.mooncake-segment-names {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

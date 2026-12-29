@@ -17,18 +17,21 @@ import (
 // on. With no section, or mode off, it registers no API, no worker work and
 // no gate.
 type Module struct {
-	log      *slog.Logger
-	host     *app.Host
-	repo     *repository
-	cfg      *compiledConfig
-	kick     chan struct{}
-	locks    nodeLocks
-	now      func() time.Time
-	mounted  bool
-	healthMu sync.Mutex
-	health   map[string]poolHealth
-	nodeMu   sync.Mutex
-	nodes    map[string]nodeInfo
+	log         *slog.Logger
+	host        *app.Host
+	repo        *repository
+	cfg         *compiledConfig
+	kick        chan struct{}
+	locks       nodeLocks
+	now         func() time.Time
+	mounted     bool
+	healthMu    sync.Mutex
+	health      map[string]poolHealth
+	nodeMu      sync.Mutex
+	nodes       map[string]nodeInfo
+	nodeFacts   func(context.Context) ([]nodeInfo, error)
+	inventoryMu sync.RWMutex
+	inventory   *inventorySnapshot
 }
 
 // New returns the module with its default (off) configuration. The server
@@ -206,6 +209,7 @@ func (m *Module) poolHealth(name string) poolHealth {
 // reconciliation is serialized, so a lifecycle hook and the ticker never
 // drive the same task at once.
 func (m *Module) reconcileAll(ctx context.Context) {
+	m.refreshInventories(ctx)
 	tasks, err := m.repo.listTasks()
 	if err != nil {
 		m.log.Warn("mooncake reconciliation could not read maintenance tasks", "err", err)

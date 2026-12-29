@@ -2,9 +2,12 @@ package mooncake
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -365,5 +368,87 @@ func TestMigrationsCreateAndReopen(t *testing.T) {
 	}
 	if events, err := repo.events("", 10); err != nil || len(events) != 0 {
 		t.Fatalf("events after reopen = %v, %v", events, err)
+	}
+}
+
+func statusOf(t *testing.T, m *Module, query string) statusResponse {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/x/mooncake/status"+query, nil)
+	rec := httptest.NewRecorder()
+	m.statusRoute().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status route = %d: %s", rec.Code, rec.Body.String())
+	}
+	var out statusResponse
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestInventoryTotalsAndNodeLocalGroups(t *testing.T) {
+	f := newFakeMaster(t)
+	f.addSegment("seg-a", "192.0.2.10:50052", 8<<30, 2<<30)
+	f.addSegment("seg-b", "192.0.2.10:50053", 4<<30, 1<<30)
+	f.addSegment("seg-unmanaged", "198.51.100.20:50052", 2<<30, 1<<30)
+	m, _ := newTestModule(t, f.server.URL, nil)
+	m.nodeFacts = func(context.Context) ([]nodeInfo, error) {
+		return []nodeInfo{{
+			ID: 1, UUID: "node-a", Name: "node-a", Address: "192.0.2.10", Hostname: "node-a.example",
+		}}, nil
+	}
+	m.refreshInventories(context.Background())
+	got := statusOf(t, m, "")
+	if len(got.Pools) != 1 {
+		t.Fatalf("pools = %+v", got.Pools)
+	}
+	pool := got.Pools[0]
+	if !pool.Reachable || pool.SegmentCount != 3 || pool.MappedSegments != 2 || pool.UnmappedSegments != 1 ||
+		pool.CapacityBytes != 14<<30 || pool.UsedBytes != 4<<30 || pool.FreeBytes != 10<<30 {
+		t.Fatalf("pool totals = %+v", pool)
+	}
+	if got.InventoryRefreshedAt == nil || got.InventoryRefreshedAt.IsZero() {
+		t.Fatal("inventory refresh time is missing")
+	}
+	if len(got.Inventory) != 2 {
+		t.Fatalf("inventory groups = %+v", got.Inventory)
+	}
+	managed, unmanaged := got.Inventory[0], got.Inventory[1]
+	if !managed.Managed || managed.NodeUUID != "node-a" || managed.SegmentCount != 2 ||
+		managed.CapacityBytes != 12<<30 || managed.UsedBytes != 3<<30 {
+		t.Fatalf("managed group = %+v", managed)
+	}
+	if unmanaged.Managed || unmanaged.Label != "198.51.100.20" || unmanaged.SegmentCount != 1 ||
+		unmanaged.CapacityBytes != 2<<30 || unmanaged.UsedBytes != 1<<30 {
+		t.Fatalf("unmanaged group = %+v", unmanaged)
+	}
+
+	filtered := statusOf(t, m, "?node=node-a")
+	if len(filtered.Inventory) != 1 || filtered.Inventory[0].NodeUUID != "node-a" {
+		t.Fatalf("filtered inventory = %+v", filtered.Inventory)
+	}
+	if filtered.NodeProtected == nil || *filtered.NodeProtected {
+		t.Fatalf("node_protected = %v", filtered.NodeProtected)
+	}
+}
+
+func TestInventoryUsesStaticNodeMappingFirst(t *testing.T) {
+	f := newFakeMaster(t)
+	f.addSegment("seg-static", "198.51.100.77:50052", 3<<30, 1<<30)
+	m, _ := newTestModule(t, f.server.URL, func(cfg *Config) {
+		cfg.Pools[0].NodeSegments = []NodeSegmentsEntry{{Node: "node-b", Segments: []string{"seg-static"}}}
+	})
+	m.nodeFacts = func(context.Context) ([]nodeInfo, error) {
+		return []nodeInfo{{
+			ID: 2, UUID: "node-b", Name: "node-b", Address: "192.0.2.11", Hostname: "node-b.example",
+		}}, nil
+	}
+	m.refreshInventories(context.Background())
+	got := statusOf(t, m, "")
+	if len(got.Inventory) != 1 || got.Inventory[0].NodeUUID != "node-b" || got.Inventory[0].CapacityBytes != 3<<30 {
+		t.Fatalf("static inventory groups = %+v", got.Inventory)
+	}
+	if got.Pools[0].UnmappedSegments != 0 {
+		t.Fatalf("static mapping still counted as unmanaged: %+v", got.Pools[0])
 	}
 }

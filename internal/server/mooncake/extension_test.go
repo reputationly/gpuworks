@@ -1,6 +1,7 @@
 package mooncake
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -33,6 +34,24 @@ func TestMooncakeModuleMountsAdminAPIAndRetry(t *testing.T) {
 	section := testSection(t, fmt.Sprintf("mode: enforce\npools:\n  - name: primary\n    master_url: %s\n    timeout: 2s\n", fake.server.URL))
 	env := testenv.NewWithExtensions(t, app.Extensions{Modules: []app.Module{mod}}, map[string]yaml.Node{"mooncake": section})
 	client := env.API(t)
+	node, _, err := env.Store().CreateNodePending("address-facts-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	infos, err := mod.nodeInfos(context.Background())
+	if err != nil {
+		t.Fatalf("host node addresses: %v", err)
+	}
+	found := false
+	for _, info := range infos {
+		if info.UUID == node.UUID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("Host.NodeAddresses did not include the new node %s: %+v", node.UUID, infos)
+	}
 
 	// The module's admin-only API exists in this build, and anonymous callers
 	// cannot read it.

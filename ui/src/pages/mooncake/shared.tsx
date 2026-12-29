@@ -21,6 +21,7 @@ const JOB_STATUS: Record<string, BadgeStatus> = {
 };
 
 const SEGMENT_STATUS: Record<string, BadgeStatus> = {
+  MOUNTED: "success",
   OK: "success",
   DRAINING: "info",
   DRAINED: "success",
@@ -51,6 +52,21 @@ export function MooncakeSegmentStatusTag({ status }: { status: string }) {
     <Badge size="sm" status={known ? SEGMENT_STATUS[upper] : "neutral"}>
       {t(known ? `segmentStatus.${upper}` : "segmentStatus.unknown", { defaultValue: upper || t("segmentStatus.unknown") })}
     </Badge>
+  );
+}
+
+export function MooncakeCapacity({ used, capacity, label }: { used: number; capacity: number; label: string }) {
+  if (!(capacity > 0)) return <span>—</span>;
+  const percent = Math.min(100, Math.max(0, Math.round((used / capacity) * 100)));
+  return (
+    <div className="mooncake-progress-line">
+      <div className="mooncake-progress-bar">
+        <Progress value={percent} max={100} label={label} tone={percent >= 90 ? "warning" : "brand"} />
+      </div>
+      <span className="mooncake-progress-text">
+        {formatBytes(used)} / {formatBytes(capacity)} · {percent}%
+      </span>
+    </div>
   );
 }
 

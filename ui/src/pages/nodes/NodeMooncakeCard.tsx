@@ -7,7 +7,7 @@ import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import DetailSection from "../../components/detail/DetailSection";
 import { message } from "../../ui-kit/feedback";
-import { MooncakeJobProgress, MooncakePhaseTag } from "../mooncake/shared";
+import { MooncakeCapacity, MooncakeJobProgress, MooncakePhaseTag } from "../mooncake/shared";
 
 const POLL_MS = 10_000;
 
@@ -25,6 +25,8 @@ export default function NodeMooncakeCard({ nodeUUID }: { nodeUUID: string }) {
   const data = status.data;
   if (!data) return null;
   const tasks = data.tasks;
+  const groups = data.inventory ?? [];
+  const protectedNode = Boolean(data.node_protected) || groups.some((group) => group.protected);
 
   const retry = async (task: MooncakeTask) => {
     const key = taskKey(task);
@@ -43,10 +45,33 @@ export default function NodeMooncakeCard({ nodeUUID }: { nodeUUID: string }) {
   return (
     <DetailSection title={t("nodeCard.title")}>
       <div className="flex flex-col gap-3">
-        {data.node_protected && (
+        {protectedNode && (
           <div className="flex flex-wrap items-center gap-2">
             <Badge status="warning" size="sm">{t("nodeCard.protectedTag")}</Badge>
             <span>{t("nodeCard.protected")}</span>
+          </div>
+        )}
+        {groups.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <div className="mooncake-muted">{t("nodeCard.capacityTitle")}</div>
+            {groups.map((group) => (
+              <div key={group.pool} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge color="gray" size="sm">{group.pool}</Badge>
+                  <span>{t("inventory.segmentCount", { count: group.segment_count })}</span>
+                  {group.protected && <Badge status="warning" size="sm">{t("nodeCard.protectedTag")}</Badge>}
+                </div>
+                <MooncakeCapacity used={group.used_bytes} capacity={group.capacity_bytes} label={t("inventory.usage")} />
+                {group.segment_count > 0 && (
+                  <div
+                    className="mooncake-muted mooncake-segment-names"
+                    title={group.segments.map((segment) => segment.name).join(", ")}
+                  >
+                    {group.segments.map((segment) => segment.name).join(", ")}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
         {tasks.length === 0 ? (

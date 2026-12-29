@@ -107,6 +107,7 @@ type LeaderHandover interface {
 | `AuditStorage()` | 这台 server 是否保留审计事件（`Kept`），以及存储支持哪些能力（`auditaccess.StorageInfo`） |
 | `AuditVocabulary()` | 核心审计事件可能出现的动作（各带对象种类）、对象种类、结果与操作者种类（`dto.AuditVocabulary`），供筛选与文案使用 |
 | `NodeNamesByID(ctx, ids)` | 指定节点的显示名，以 id 为键（`map[uint]string`），读池上一次查询 |
+| `NodeAddresses(ctx)` | 每个节点的当前地址事实（`store.NodeAddress`）：UUID、显示字段、观测到的远端地址与反向连接地址，不含凭据；读池上一次查询 |
 | `Tenants(ctx, cursor, limit)` / `TenantBySlug(ctx, slug)` | 按创建顺序分页的租户（`store.TenantDirectoryPage`），与按 slug 找一个租户（`store.TenantSummary`），见[租户](#租户) |
 | `ClusterObservation(ctx, timeout)` | 本 server 所在控制面集群的一次观测（`app.ClusterObservation`）：成员、角色、谁在回应、能否再失去一个成员，以及每个成员自己的数据库节点回答的 Raft 进度（`RaftProgress`，问不到时为空，`RaftProgressUnknown` 给出原因代码 `ClusterProgressReason`；各成员同时问，一个不回答的成员让观察多等至多一个时限）；与 `cluster-status` 报告同源。单机或不含集群运行时的构建回答 `Clustered: false`。只读，可在 `Init` 之后、服务请求时调用；每个探测以 `timeout` 为限，除 Raft 进度（各成员同时问，单个至多 5 秒）外依次进行 |
 | `HostIdentity(salt)` | 管理 server 所在机器的加盐身份（`hostidentity.Salted`），见[管理 server 的主机身份](#管理-server-的主机身份) |
@@ -119,7 +120,7 @@ type LeaderHandover interface {
 | `FinishSignIn(w, r, source, outcome)` | 以模块让核心算出的结果（`accounts.SignInOutcome`）结束连接器回调：`Accounts().Outcome(…)` 按 `auth.external.provision` 处理没有链接的身份，`Accounts().OutcomeWithoutProvisioning(…)` 从不建账号，两者都登录到所用 `Accounts` 的租户；之后与 `CompleteSignIn` 一样把浏览器送去兑换票据或带着拒绝送到登录页。连接器在此刻不应建号时（例如它的功能只读）选后者，由连接器按读到的可用性选择，核心不替它判断（[ADR 0135](../adr/0135-account-display-name-and-sign-in-without-provisioning.md)）。结果只能由 `accounts` 包造出，模块造不出票据，也造不出拒绝；结果不属于本模块认领的这个来源时（另一个来源的结果、零值结果、模块没有认领的来源），记一条错误日志，显示为不带参数的 `SERVICE_UNAVAILABLE` |
 | `RefuseSignIn(w, r, source, cause)` | 身份源拒绝或结果校验不过时回调的结尾：浏览器带着 `IDENTITY_SIGN_IN_FAILED` 到登录页，`cause` 记日志 |
 
-`Host` 不交出 `*store.Store`，也不交出数据库句柄。`Init` 返回之后再注册会被拒绝（`ReapplySchedulingHolds`、`ReapplySchedulingHoldsFor`、`NodeFleet`、`NodeFleetWork`、`CardFleet`、`NodeIdentity`、`NodeInventory` 、`NodeNamesByID`、`MarkAuditUnchanged`、`ModuleAudit`、`AppendAudit`、`AuditEvents`、`QueryAuditEventsPlatform`、`AuditStorage`、`AuditVocabulary`、`Tenants`、`TenantBySlug`、`HostIdentity`、`SetSignInTenants`、`Accounts` 与 `AccountsFor` 不是注册，任何时候都可调用；`PushState` 与 `WithdrawState` 在所有 `Init` 之后才可调用，之前返回 `app.ErrStateNotOpen`）：有返回值的方法返回 `app.ErrHostClosed`，其他方法 panic。`Init` 出错时 `New` 失败并关闭数据库，同一数据目录可以立即再次启动。
+`Host` 不交出 `*store.Store`，也不交出数据库句柄。`Init` 返回之后再注册会被拒绝（`ReapplySchedulingHolds`、`ReapplySchedulingHoldsFor`、`NodeFleet`、`NodeFleetWork`、`CardFleet`、`NodeIdentity`、`NodeInventory` 、`NodeNamesByID`、`NodeAddresses`、`MarkAuditUnchanged`、`ModuleAudit`、`AppendAudit`、`AuditEvents`、`QueryAuditEventsPlatform`、`AuditStorage`、`AuditVocabulary`、`Tenants`、`TenantBySlug`、`HostIdentity`、`SetSignInTenants`、`Accounts` 与 `AccountsFor` 不是注册，任何时候都可调用；`PushState` 与 `WithdrawState` 在所有 `Init` 之后才可调用，之前返回 `app.ErrStateNotOpen`）：有返回值的方法返回 `app.ErrHostClosed`，其他方法 panic。`Init` 出错时 `New` 失败并关闭数据库，同一数据目录可以立即再次启动。
 
 扩展路由挂在 `/api/v1/x/<名>/` 下：`api.RouteSpec.Pattern` 相对 `/api/v1`，是 `/x/<名>` 或以 `/x/<名>/` 开头，且是规整的路径（没有 `.`、`..`、`//` 与结尾的 `/`）；越出自己的命名空间、路径不规整，或同一方法下两个模式只差参数名（`{id}` 与 `{name}`），都在路由构建时 panic。核心不在 `/api/v1/x/` 下注册任何路由，所以模块名可以与核心路径段同名（如 `nodes`），也不会与核心将来新增的路径冲突。
 
@@ -232,6 +233,7 @@ h.FinishSignIn(w, r, "acme", acc.Outcome("acme", subject, profile, handle))
   - `ids` 为 1 到 500 个节点，否则返回 `store.ErrNodeReadBatch`；盐为 1 到 256 字节，否则返回 `store.ErrIdentitySalt`。越界的调用被拒绝，不会被截断。
 - `NodeInventory(ctx, cursor, limit)` 按 id（加入顺序）返回一页 `store.NodeInventoryPage{Nodes, Next}`：每个节点的 id、UUID、显示名（运维起的名字，否则主机名）、加入时间、`HostReported`（主机 UUID 是否已知），以及本节点可用的卡 `{Index, Model, Serial}`，不含任何原始序列号。第一页 `cursor` 为 0，之后传上一页的 `Next`；`Next` 为 0 表示已是最后一页。`limit` 为 1 到 500，否则 `store.ErrNodeReadBatch`。节点 id 不复用，所以翻页之间加入或删除的节点不会让其余节点移位或重复。
 - `NodeNamesByID(ctx, ids)` 返回每个仍存在的指定节点的显示名（运维起的名字，否则主机名），以 id 为键；不存在的节点（从未有过或已删除）不在结果里，重复的 id 只算一次。只为少数节点打标签时用它，不必翻 `NodeInventory`。`ids` 为空时返回空 map、不查询；去重后超过 500 个返回 `store.ErrNodeReadBatch`，不会被截断。它是读池上一次按主键的查询。
+- `NodeAddresses(ctx)` 返回每个节点当前的 `store.NodeAddress`（按 id 升序）：UUID、名称、主机名、控制面观测的 `LastRemoteAddr` 与反向连接 `ServerDialAddress`。模块用它把外部服务（例如 segment 的 `te_endpoint`）映射回 GPUWorks 节点；不含 token、SSH 凭据或其他秘密，是读池上一次查询，不要在每次心跳或每个 hook 里调用。
 - 规模：`NodeIdentity` 与 `NodeInventory`都是钉住的读，在读池上各两次带索引的查询（节点按主键查找或按主键范围、卡走 `gpus` 的 `(node_id, ident)` 索引），一次最多 500 个节点。按页面上显示的节点调用 `NodeIdentity`，不要在每个事件里对整个节点集合调用。身份的变化（新的主机 UUID、换卡）不在 `store.NodeFleetTopic` 上发布；需要跟上它的模块在读页面时重新读。
 - 插件：已安装的插件经宿主接口读同样的两项（`POST /host/v1/node-identity`、`GET /host/v1/nodes`，线上格式见[插件协议](../reference/plugin-protocol.md#节点读取)），需要 `read:node_identity` / `read:node_inventory` 权限与 `host.node_identity@1` / `host.nodes@1` 能力。插件的盐由 `pluginhost.IdentityKey` 绑定到包 id（`"pkg\0"+id+"\0"+盐` 作为 HMAC 密钥，盐至多 219 字节），所以两个包用同一个盐得到不同的 `H`，同一个包在不同的 server 上得到相同的 `H`；不加盐的 `Tail` 对所有调用方相同，仍允许跨包的弱关联。`app.PluginReads` 把 store 的结果转成线上对象，名称与型号超过 255 字节时按字符边界截断。
 

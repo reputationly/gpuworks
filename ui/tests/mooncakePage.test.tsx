@@ -47,9 +47,29 @@ const drainedTask = baseTask({
   segments: [{ name: "seg-b", drained: true, observed_status: "DRAINING", job_id: "job-000002", capacity_bytes: 4294967296, used_bytes: 0 }],
 });
 
+const GIB = 1024 ** 3;
+
+const nodeGroup = {
+  pool: "primary", node_uuid: "node-a", node_name: "node-a", managed: true, protected: false,
+  segment_count: 1, capacity_bytes: 4 * GIB, used_bytes: GIB,
+  segments: [{ name: "seg-a", status: "MOUNTED", capacity_bytes: 4 * GIB, used_bytes: GIB }],
+};
+const unmanagedGroup = {
+  pool: "primary", label: "198.51.100.20", managed: false, segment_count: 1,
+  capacity_bytes: 2 * GIB, used_bytes: 0,
+  segments: [{ name: "seg-unmanaged", status: "MOUNTED", capacity_bytes: 2 * GIB, used_bytes: 0 }],
+};
+
 const status = (): MooncakeStatus => ({
   mode: "enforce",
-  pools: [{ name: "primary", protected_nodes: [], checked: true, reachable: true, last_checked_at: "2026-12-29T01:03:00Z", last_ok_at: "2026-12-29T01:03:00Z" }],
+  pools: [{
+    name: "primary", protected_nodes: [], checked: true, reachable: true,
+    last_checked_at: "2026-12-29T01:03:00Z", last_ok_at: "2026-12-29T01:03:00Z",
+    segment_count: 3, mapped_segments: 2, unmapped_segments: 1,
+    capacity_bytes: 10 * GIB, used_bytes: 3 * GIB, free_bytes: 7 * GIB,
+  }],
+  inventory: [nodeGroup, unmanagedGroup],
+  inventory_refreshed_at: "2026-12-29T01:03:00Z",
   tasks: [failedTask, drainedTask],
 });
 
@@ -96,6 +116,10 @@ test("the Mooncake page shows pool health, maintenance tasks and a task history,
   assert.ok(screen.getAllByText("primary").length >= 1);
   assert.ok(screen.getAllByText("Failed").length >= 1);
   assert.ok(screen.getAllByText("Drained").length >= 1);
+  assert.ok(screen.getByText("Node-local Mooncake pools"));
+  assert.ok(screen.getAllByText("Unmanaged").length >= 1);
+  assert.ok(screen.getAllByRole("progressbar", { name: "Pool usage" }).length >= 1);
+  assert.ok(screen.getAllByRole("progressbar", { name: "Capacity usage" }).length >= 1);
   assert.ok(screen.getAllByRole("button", { name: "Retry drain" }).length === 1);
 
   fireEvent.click(screen.getByRole("button", { name: "Retry drain" }));
@@ -113,7 +137,7 @@ test("the node detail card keeps its link and retry action local", async () => {
   let retried = 0;
   mooncakeApi.status = async (node) => {
     assert.equal(node, "node-a");
-    return { ...status(), tasks: [failedTask] };
+    return { ...status(), tasks: [failedTask], inventory: [nodeGroup] };
   };
   mooncakeApi.retry = async () => {
     retried++;
@@ -126,7 +150,10 @@ test("the node detail card keeps its link and retry action local", async () => {
       </MemoryRouter>
     </I18nextProvider>,
   );
-  await screen.findByText("primary");
+  await screen.findByText("Node-local capacity");
+  assert.ok(screen.getAllByText("primary").length >= 1);
+  assert.ok(screen.getByText("Node-local capacity"));
+  assert.ok(screen.getAllByRole("progressbar", { name: "Capacity usage" }).length >= 1);
   const link = screen.getByRole("link", { name: "Open Mooncake" });
   assert.equal(link.getAttribute("href"), "/mooncake?node=node-a");
   fireEvent.click(screen.getByRole("button", { name: "Retry drain" }));

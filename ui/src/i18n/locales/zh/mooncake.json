@@ -27,6 +27,9 @@
     "unchecked": "尚未检查",
     "lastChecked": "最近检查",
     "protected": "受保护节点",
+    "segments": "Segment",
+    "usage": "池使用率",
+    "unmapped": "{{count}} 个未纳管",
     "count": "{{count}}",
     "lastError": "最后错误",
     "empty": "没有配置 Mooncake 池。"
@@ -70,6 +73,7 @@
     "unknown": "无任务"
   },
   "segmentStatus": {
+    "MOUNTED": "已挂载",
     "OK": "正常",
     "DRAINING": "排空中",
     "DRAINED": "已排空",
@@ -78,6 +82,19 @@
     "GRACEFULLY_UNMOUNTING": "优雅卸载中",
     "UNMOUNTING": "卸载中",
     "unknown": "未知"
+  },
+  "inventory": {
+    "title": "节点本地 Mooncake 容量",
+    "description": "每个节点在共享池中注册的 segment；未纳管 segment 仅只读展示。",
+    "refreshedAt": "更新于 {{time}}",
+    "empty": "master 当前没有报告已挂载的 segment。",
+    "node": "节点 / 本地池",
+    "pool": "池",
+    "segments": "Segment",
+    "usage": "容量使用",
+    "segmentCount": "{{count}} 个 segment",
+    "unmanaged": "未纳管",
+    "protected": "受保护"
   },
   "detail": {
     "title": "Mooncake 维护",
@@ -129,6 +146,7 @@
     "title": "Mooncake",
     "protectedTag": "受保护",
     "protected": "受保护：Mooncake 治理不会排空或卸载此节点。",
+    "capacityTitle": "节点本地容量",
     "noTask": "此节点当前没有 Mooncake 维护任务。",
     "open": "打开 Mooncake",
     "retry": "重试排空",

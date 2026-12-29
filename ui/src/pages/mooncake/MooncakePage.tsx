@@ -13,7 +13,7 @@ import { message } from "../../ui-kit/feedback";
 import { Notice } from "../../ui-kit/Notice";
 import { Spinner } from "../../ui-kit/Spinner";
 import TaskDetail from "./TaskDetail";
-import { MooncakeJobProgress, MooncakePhaseTag } from "./shared";
+import { MooncakeCapacity, MooncakeJobProgress, MooncakePhaseTag } from "./shared";
 
 const POLL_MS = 5_000;
 
@@ -36,6 +36,7 @@ export default function MooncakePage() {
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
   const data = status.data;
   const tasks = data?.tasks ?? [];
+  const inventory = data?.inventory ?? [];
   const counts = useMemo(() => ({
     total: tasks.length,
     draining: tasks.filter((task) => task.phase === "draining").length,
@@ -135,6 +136,8 @@ export default function MooncakePage() {
                   <TableHead>{t("pools.name")}</TableHead>
                   <TableHead>{t("pools.master")}</TableHead>
                   <TableHead>{t("pools.protected")}</TableHead>
+                  <TableHead>{t("pools.segments")}</TableHead>
+                  <TableHead>{t("pools.usage")}</TableHead>
                   <TableHead>{t("pools.lastChecked")}</TableHead>
                   <TableHead>{t("pools.lastError")}</TableHead>
                 </TableRow>
@@ -147,6 +150,17 @@ export default function MooncakePage() {
                       <TableCell>{pool.name}</TableCell>
                       <TableCell><Badge size="sm" status={health.status}>{t(health.label)}</Badge></TableCell>
                       <TableCell>{t("pools.count", { count: pool.protected_nodes.length })}</TableCell>
+                      <TableCell>
+                        <div>{pool.segment_count}</div>
+                        {pool.unmapped_segments > 0 && (
+                          <div className="mooncake-muted">{t("pools.unmapped", { count: pool.unmapped_segments })}</div>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {pool.capacity_bytes > 0 ? (
+                          <MooncakeCapacity used={pool.used_bytes} capacity={pool.capacity_bytes} label={t("pools.usage")} />
+                        ) : "—"}
+                      </TableCell>
                       <TableCell>{pool.checked ? formatTime(pool.last_checked_at) : t("pools.unchecked")}</TableCell>
                       <TableCell>
                         {pool.last_error ? (
@@ -156,6 +170,60 @@ export default function MooncakePage() {
                     </TableRow>
                   );
                 })}
+              </TableBody>
+            </Table>
+          )}
+        </section>
+
+        <section className="rounded-xl border border-border bg-surface-floating p-4">
+          <div className="mooncake-section-head">
+            <div>
+              <h2 className="mooncake-section-title">{t("inventory.title")}</h2>
+              <p className="mooncake-muted mooncake-section-description">{t("inventory.description")}</p>
+            </div>
+            {data.inventory_refreshed_at && (
+              <span className="mooncake-muted">{t("inventory.refreshedAt", { time: formatTime(data.inventory_refreshed_at) })}</span>
+            )}
+          </div>
+          {inventory.length === 0 ? (
+            <p className="mooncake-muted">{t("inventory.empty")}</p>
+          ) : (
+            <Table variant="bordered" size="sm" containerClassName="overflow-x-auto">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("inventory.node")}</TableHead>
+                  <TableHead>{t("inventory.pool")}</TableHead>
+                  <TableHead>{t("inventory.segments")}</TableHead>
+                  <TableHead>{t("inventory.usage")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {inventory.map((group) => (
+                  <TableRow key={`${group.pool}|${group.managed ? group.node_uuid : group.label}`}>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div>
+                          <div>{group.managed ? group.node_name || group.node_uuid : group.label}</div>
+                          {group.managed && <div className="mooncake-muted mooncake-mono">{group.node_uuid}</div>}
+                        </div>
+                        {!group.managed && <Badge size="sm" status="neutral">{t("inventory.unmanaged")}</Badge>}
+                        {group.protected && <Badge size="sm" status="warning">{t("inventory.protected")}</Badge>}
+                      </div>
+                    </TableCell>
+                    <TableCell><Badge color="gray" size="sm">{group.pool}</Badge></TableCell>
+                    <TableCell>
+                      <div>{t("inventory.segmentCount", { count: group.segment_count })}</div>
+                      {group.segment_count > 0 && (
+                        <div className="mooncake-muted mooncake-segment-names" title={group.segments.map((segment) => segment.name).join(", ")}>
+                          {group.segments.map((segment) => segment.name).join(", ")}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <MooncakeCapacity used={group.used_bytes} capacity={group.capacity_bytes} label={t("inventory.usage")} />
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           )}

@@ -41,11 +41,41 @@ export interface MooncakePool {
   last_error?: string;
   last_checked_at?: string;
   last_ok_at?: string;
+  segment_count: number;
+  mapped_segments: number;
+  unmapped_segments: number;
+  capacity_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+}
+
+export interface MooncakeInventorySegment {
+  name: string;
+  status: string;
+  capacity_bytes: number;
+  used_bytes: number;
+  client_id?: string;
+  endpoint_host?: string;
+}
+
+export interface MooncakeInventoryGroup {
+  pool: string;
+  node_uuid?: string;
+  node_name?: string;
+  label?: string;
+  managed: boolean;
+  protected?: boolean;
+  segment_count: number;
+  capacity_bytes: number;
+  used_bytes: number;
+  segments: MooncakeInventorySegment[];
 }
 
 export interface MooncakeStatus {
   mode: string;
   pools: MooncakePool[];
+  inventory: MooncakeInventoryGroup[];
+  inventory_refreshed_at?: string;
   tasks: MooncakeTask[];
   node_protected?: boolean;
 }

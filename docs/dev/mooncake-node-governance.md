@@ -75,7 +75,9 @@ controller 周期性读取 master 并核对实际状态，因此：
 
 删除/卸载被门禁拒绝时返回 409，码为 `MOONCAKE_NODE_PROTECTED`、`MOONCAKE_DRAIN_REQUIRED`、`MOONCAKE_DRAIN_PENDING`、`MOONCAKE_DRAIN_FAILED` 或 `MOONCAKE_MASTER_UNAVAILABLE` 之一。码和参数按 API 错误约定给出，控制台提供中英文文案。
 
-页面在“管理”菜单下提供独立的 **Mooncake** 页（仅管理员可见），显示概览、池健康、维护任务、drain job 进度、segment 和事件历史；失败任务可在页面上重试。节点详情的基础页签也有 Mooncake 卡片，显示该节点的维护状态并链接到过滤后的页面。
+状态接口还返回池容量与节点本地 segment 视图：controller 按 `reconcile_interval` 读取每个池的 `/get_segments_detail`，把各 segment 的 allocator 容量和已用量汇总为池总量，并按节点聚合成本地容量。segment 归属优先用池配置的 `node_segments` 静态映射，否则只在 `te_endpoint` 主机与某个 GPUWorks 节点的观测地址、主机名或显示名**唯一**匹配时归属；匹配不到或匹配到多个节点的 segment 标为未纳管，仅只读展示，门禁不会操作它们。`?node=` 同时把该视图过滤到指定节点。
+
+页面在“管理”菜单下提供独立的 **Mooncake** 页（仅管理员可见），显示概览、池健康、池容量与使用率、节点本地 segment 容量、维护任务、drain job 进度、segment 和事件历史；失败任务可在页面上重试。节点详情的基础页签也有 Mooncake 卡片，显示该节点的本地容量和维护状态并链接到过滤后的页面。
 
 ## 边界
 

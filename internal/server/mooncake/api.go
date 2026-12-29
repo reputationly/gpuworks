@@ -14,20 +14,50 @@ import (
 )
 
 type statusResponse struct {
-	Mode          string           `json:"mode"`
-	Pools         []poolStatusView `json:"pools"`
-	Tasks         []taskView       `json:"tasks"`
-	NodeProtected *bool            `json:"node_protected,omitempty"`
+	Mode                 string               `json:"mode"`
+	Pools                []poolStatusView     `json:"pools"`
+	Inventory            []inventoryGroupView `json:"inventory"`
+	InventoryRefreshedAt *time.Time           `json:"inventory_refreshed_at,omitempty"`
+	Tasks                []taskView           `json:"tasks"`
+	NodeProtected        *bool                `json:"node_protected,omitempty"`
 }
 
 type poolStatusView struct {
-	Name           string    `json:"name"`
-	ProtectedNodes []string  `json:"protected_nodes"`
-	Checked        bool      `json:"checked"`
-	Reachable      bool      `json:"reachable"`
-	LastError      string    `json:"last_error,omitempty"`
-	LastCheckedAt  time.Time `json:"last_checked_at,omitempty"`
-	LastOKAt       time.Time `json:"last_ok_at,omitempty"`
+	Name             string    `json:"name"`
+	ProtectedNodes   []string  `json:"protected_nodes"`
+	Checked          bool      `json:"checked"`
+	Reachable        bool      `json:"reachable"`
+	LastError        string    `json:"last_error,omitempty"`
+	LastCheckedAt    time.Time `json:"last_checked_at,omitempty"`
+	LastOKAt         time.Time `json:"last_ok_at,omitempty"`
+	SegmentCount     int       `json:"segment_count"`
+	MappedSegments   int       `json:"mapped_segments"`
+	UnmappedSegments int       `json:"unmapped_segments"`
+	CapacityBytes    int64     `json:"capacity_bytes"`
+	UsedBytes        int64     `json:"used_bytes"`
+	FreeBytes        int64     `json:"free_bytes"`
+}
+
+type inventoryGroupView struct {
+	Pool          string                 `json:"pool"`
+	NodeUUID      string                 `json:"node_uuid,omitempty"`
+	NodeName      string                 `json:"node_name,omitempty"`
+	Label         string                 `json:"label,omitempty"`
+	Managed       bool                   `json:"managed"`
+	Protected     bool                   `json:"protected,omitempty"`
+	SegmentCount  int                    `json:"segment_count"`
+	CapacityBytes int64                  `json:"capacity_bytes"`
+	UsedBytes     int64                  `json:"used_bytes"`
+	Segments      []inventorySegmentView `json:"segments"`
+}
+
+type inventorySegmentView struct {
+	Name          string `json:"name"`
+	Status        string `json:"status"`
+	CapacityBytes int64  `json:"capacity_bytes"`
+	UsedBytes     int64  `json:"used_bytes"`
+	ClientID      string `json:"client_id,omitempty"`
+	EndpointHost  string `json:"endpoint_host,omitempty"`
 }
 
 type taskView struct {
@@ -120,7 +150,15 @@ func (m *Module) statusRoute() http.Handler {
 			}
 			return views[i].Pool < views[j].Pool
 		})
-		resp := statusResponse{Mode: m.cfg.mode, Pools: m.poolStatuses(), Tasks: views}
+		snapshot := m.inventorySnapshot()
+		resp := statusResponse{
+			Mode: m.cfg.mode, Pools: m.poolStatuses(snapshot), Inventory: inventoryViews(snapshot, node),
+			Tasks: views,
+		}
+		if snapshot != nil && !snapshot.RefreshedAt.IsZero() {
+			refreshedAt := snapshot.RefreshedAt
+			resp.InventoryRefreshedAt = &refreshedAt
+		}
 		if node != "" {
 			protected := m.nodeProtected(node)
 			resp.NodeProtected = &protected
@@ -172,7 +210,7 @@ func (m *Module) retryRoute() http.Handler {
 	})
 }
 
-func (m *Module) poolStatuses() []poolStatusView {
+func (m *Module) poolStatuses(snapshot *inventorySnapshot) []poolStatusView {
 	out := make([]poolStatusView, 0, len(m.cfg.pools))
 	for _, p := range m.cfg.pools {
 		h := m.poolHealth(p.name)
@@ -185,9 +223,47 @@ func (m *Module) poolStatuses() []poolStatusView {
 			Name: p.name, ProtectedNodes: protected, Checked: !h.LastChecked.IsZero(),
 			Reachable: h.Reachable, LastError: h.LastError, LastCheckedAt: h.LastChecked, LastOKAt: h.LastOK,
 		}
+		if snapshot != nil {
+			if inv, ok := snapshot.Pools[p.name]; ok {
+				view.SegmentCount = inv.SegmentCount
+				view.MappedSegments = inv.MappedSegments
+				view.UnmappedSegments = inv.UnmappedSegments
+				view.CapacityBytes = inv.CapacityBytes
+				view.UsedBytes = inv.UsedBytes
+				view.FreeBytes = inv.CapacityBytes - inv.UsedBytes
+				if view.FreeBytes < 0 {
+					view.FreeBytes = 0
+				}
+			}
+		}
 		out = append(out, view)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func inventoryViews(snapshot *inventorySnapshot, nodeUUID string) []inventoryGroupView {
+	out := []inventoryGroupView{}
+	if snapshot == nil {
+		return out
+	}
+	for _, group := range snapshot.Groups {
+		if nodeUUID != "" && group.NodeUUID != nodeUUID {
+			continue
+		}
+		segments := make([]inventorySegmentView, 0, len(group.Segments))
+		for _, seg := range group.Segments {
+			segments = append(segments, inventorySegmentView{
+				Name: seg.Name, Status: seg.Status, CapacityBytes: seg.CapacityBytes, UsedBytes: seg.UsedBytes,
+				ClientID: seg.ClientID, EndpointHost: seg.EndpointHost,
+			})
+		}
+		out = append(out, inventoryGroupView{
+			Pool: group.Pool, NodeUUID: group.NodeUUID, NodeName: group.NodeName, Label: group.Label,
+			Managed: group.Managed, Protected: group.Protected, SegmentCount: len(group.Segments),
+			CapacityBytes: group.CapacityBytes, UsedBytes: group.UsedBytes, Segments: segments,
+		})
+	}
 	return out
 }
 

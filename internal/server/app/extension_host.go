@@ -381,6 +381,15 @@ func (h *Host) NodeNamesByID(ctx context.Context, ids []uint) (map[uint]string, 
 	return h.st.NodeNamesByID(ctx, ids)
 }
 
+// NodeAddresses is every node's current address facts, ordered by id
+// (store.NodeAddresses): UUID, display fields and the control-plane observed
+// remote and reverse-dial addresses, never credentials. It is for a module
+// that maps an external service's endpoints back to GPUWorks nodes; it is one
+// read on the read pool and should not run inside a per-report hook.
+func (h *Host) NodeAddresses(ctx context.Context) ([]store.NodeAddress, error) {
+	return h.st.NodeAddresses(ctx)
+}
+
 // Tenants is one page of every tenant in creation order, the default
 // tenant first (store.TenantDirectory): id, slug, display name and creation
 // time, nothing a tenant owns. cursor is 0 for the first page and the
