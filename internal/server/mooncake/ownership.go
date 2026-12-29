@@ -41,10 +41,10 @@ func (r ownershipResolution) ownedBy(nodeUUID string) []ownedSegment {
 	return out
 }
 
-func (r ownershipResolution) unknown() []ownedSegment {
+func (r ownershipResolution) blockingUnknown() []ownedSegment {
 	out := make([]ownedSegment, 0)
 	for _, segment := range r.Ordered {
-		if segment.Class == unknownOwner {
+		if segment.Class == unknownOwner && listingStatusName(segment.Segment.Status) != segmentDrained {
 			out = append(out, segment)
 		}
 	}
@@ -86,19 +86,31 @@ func resolveOwnership(p *pool, segments []Segment, nodes []nodeInfo) ownershipRe
 			staticOwners[name] = appendUniqueString(staticOwners[name], nodeUUID)
 		}
 	}
+	staticHosts := map[string][]string{}
+	for nodeUUID, hosts := range p.nodeHosts {
+		for _, host := range hosts {
+			staticHosts[host] = appendUniqueString(staticHosts[host], nodeUUID)
+		}
+	}
 	ordered := append([]Segment(nil), segments...)
 	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Name < ordered[j].Name })
 	for _, segment := range ordered {
 		resolved := ownedSegment{Segment: segment}
+		host := hostOnly(segment.TEEndpoint)
+		exact := staticOwners[segment.Name]
+		aliases := staticHosts[host]
 		switch {
 		case p.foreign[segment.Name]:
 			resolved.Class = declaredForeign
-		case len(staticOwners[segment.Name]) > 1:
+		case len(exact) > 1:
 			resolved.Class = unknownOwner
-			resolved.Reason = fmt.Sprintf("node_segments maps it to multiple nodes (%s)", strings.Join(staticOwners[segment.Name], ", "))
-		case len(staticOwners[segment.Name]) == 1:
-			owner := staticOwners[segment.Name][0]
-			if node, ok := byUUID[owner]; ok {
+			resolved.Reason = fmt.Sprintf("node_segments maps it to multiple nodes (%s)", strings.Join(exact, ", "))
+		case len(exact) == 1:
+			owner := exact[0]
+			if len(aliases) > 1 || (len(aliases) == 1 && aliases[0] != owner) {
+				resolved.Class = unknownOwner
+				resolved.Reason = fmt.Sprintf("node_segments maps the segment to node %q but endpoint host %q is mapped to %s", owner, host, strings.Join(aliases, ", "))
+			} else if node, ok := byUUID[owner]; ok {
 				resolved.Class = ownedByNode
 				resolved.NodeUUID, resolved.NodeName = node.UUID, node.Name
 				resolved.Protected = p.protects(node)
@@ -106,8 +118,20 @@ func resolveOwnership(p *pool, segments []Segment, nodes []nodeInfo) ownershipRe
 				resolved.Class = unknownOwner
 				resolved.Reason = fmt.Sprintf("node_segments maps it to node %q, which does not exist", owner)
 			}
+		case len(aliases) > 1:
+			resolved.Class = unknownOwner
+			resolved.Reason = fmt.Sprintf("endpoint host %q is mapped to multiple nodes (%s)", host, strings.Join(aliases, ", "))
+		case len(aliases) == 1:
+			owner := aliases[0]
+			if node, ok := byUUID[owner]; ok {
+				resolved.Class = ownedByNode
+				resolved.NodeUUID, resolved.NodeName = node.UUID, node.Name
+				resolved.Protected = p.protects(node)
+			} else {
+				resolved.Class = unknownOwner
+				resolved.Reason = fmt.Sprintf("endpoint host %q is mapped to node %q, which does not exist", host, owner)
+			}
 		default:
-			host := hostOnly(segment.TEEndpoint)
 			candidates := hostNodes[host]
 			switch {
 			case host == "":

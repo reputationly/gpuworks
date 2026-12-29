@@ -158,6 +158,9 @@ export default function MooncakePage() {
                         {pool.external_segments > 0 && (
                           <div className="mooncake-muted">{t("pools.external", { count: pool.external_segments })}</div>
                         )}
+                        {pool.drained_unknown_segments > 0 && (
+                          <div className="mooncake-muted">{t("pools.drainedUnknown", { count: pool.drained_unknown_segments })}</div>
+                        )}
                       </TableCell>
                       <TableCell>
                         {pool.capacity_bytes > 0 ? (
@@ -219,7 +222,11 @@ export default function MooncakePage() {
                           {group.reason && <div className="mooncake-muted">{group.reason}</div>}
                         </div>
                         {group.kind === "external" && <Badge size="sm" status="neutral">{t("inventory.external")}</Badge>}
-                        {group.kind === "unknown" && <Badge size="sm" status="warning">{t("inventory.unknown")}</Badge>}
+                        {group.kind === "unknown" && (
+                          <Badge size="sm" status={group.blocking ? "warning" : "neutral"}>
+                            {t(group.blocking ? "inventory.unknown" : "inventory.drainedUnknown")}
+                          </Badge>
+                        )}
                         {group.protected && <Badge size="sm" status="warning">{t("inventory.protected")}</Badge>}
                       </div>
                     </TableCell>

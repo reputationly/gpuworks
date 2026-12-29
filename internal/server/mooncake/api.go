@@ -23,23 +23,24 @@ type statusResponse struct {
 }
 
 type poolStatusView struct {
-	Name               string    `json:"name"`
-	ProtectedNodes     []string  `json:"protected_nodes"`
-	Checked            bool      `json:"checked"`
-	Reachable          bool      `json:"reachable"`
-	LastError          string    `json:"last_error,omitempty"`
-	LastCheckedAt      time.Time `json:"last_checked_at,omitempty"`
-	LastOKAt           time.Time `json:"last_ok_at,omitempty"`
-	SegmentCount       int       `json:"segment_count"`
-	MappedSegments     int       `json:"mapped_segments"`
-	UnmappedSegments   int       `json:"unmapped_segments"`
-	ExternalSegments   int       `json:"external_segments"`
-	CapacityBytes      int64     `json:"capacity_bytes"`
-	AllocatableBytes   int64     `json:"allocatable_bytes"`
-	UsedBytes          int64     `json:"used_bytes"`
-	FreeBytes          int64     `json:"free_bytes"`
-	InventoryStale     bool      `json:"inventory_stale"`
-	InventoryUpdatedAt time.Time `json:"inventory_updated_at,omitempty"`
+	Name                   string    `json:"name"`
+	ProtectedNodes         []string  `json:"protected_nodes"`
+	Checked                bool      `json:"checked"`
+	Reachable              bool      `json:"reachable"`
+	LastError              string    `json:"last_error,omitempty"`
+	LastCheckedAt          time.Time `json:"last_checked_at,omitempty"`
+	LastOKAt               time.Time `json:"last_ok_at,omitempty"`
+	SegmentCount           int       `json:"segment_count"`
+	MappedSegments         int       `json:"mapped_segments"`
+	UnmappedSegments       int       `json:"unmapped_segments"`
+	DrainedUnknownSegments int       `json:"drained_unknown_segments"`
+	ExternalSegments       int       `json:"external_segments"`
+	CapacityBytes          int64     `json:"capacity_bytes"`
+	AllocatableBytes       int64     `json:"allocatable_bytes"`
+	UsedBytes              int64     `json:"used_bytes"`
+	FreeBytes              int64     `json:"free_bytes"`
+	InventoryStale         bool      `json:"inventory_stale"`
+	InventoryUpdatedAt     time.Time `json:"inventory_updated_at,omitempty"`
 }
 
 type inventoryGroupView struct {
@@ -51,6 +52,7 @@ type inventoryGroupView struct {
 	Reason           string                 `json:"reason,omitempty"`
 	Managed          bool                   `json:"managed"`
 	External         bool                   `json:"external,omitempty"`
+	Blocking         bool                   `json:"blocking"`
 	Protected        bool                   `json:"protected,omitempty"`
 	SegmentCount     int                    `json:"segment_count"`
 	CapacityBytes    int64                  `json:"capacity_bytes"`
@@ -239,6 +241,7 @@ func (m *Module) poolStatuses(snapshot *inventorySnapshot) []poolStatusView {
 				view.SegmentCount = inv.SegmentCount
 				view.MappedSegments = inv.MappedSegments
 				view.UnmappedSegments = inv.UnmappedSegments
+				view.DrainedUnknownSegments = inv.DrainedUnknownSegments
 				view.ExternalSegments = inv.ExternalSegments
 				view.CapacityBytes = inv.CapacityBytes
 				view.AllocatableBytes = inv.AllocatableBytes
@@ -277,7 +280,7 @@ func inventoryViews(snapshot *inventorySnapshot, nodeUUID string) []inventoryGro
 		out = append(out, inventoryGroupView{
 			Pool: group.Pool, NodeUUID: group.NodeUUID, NodeName: group.NodeName, Label: group.Label,
 			Kind: string(group.Kind), Reason: group.Reason, Managed: group.Managed, External: group.External,
-			Protected: group.Protected, SegmentCount: len(group.Segments), CapacityBytes: group.CapacityBytes,
+			Blocking: group.Blocking, Protected: group.Protected, SegmentCount: len(group.Segments), CapacityBytes: group.CapacityBytes,
 			AllocatableBytes: group.AllocatableBytes, UsedBytes: group.UsedBytes, Segments: segments,
 		})
 	}

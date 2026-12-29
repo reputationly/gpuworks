@@ -36,6 +36,7 @@ type fakeSegment struct {
 type fakeJob struct {
 	id        string
 	segments  []string
+	targets   []string
 	state     string
 	succeeded int64
 	failed    int64
@@ -379,7 +380,10 @@ func (f *fakeMaster) handleDrainJobs(w http.ResponseWriter, r *http.Request) {
 		f.segments[name].status = segmentDraining
 	}
 	f.nextJob++
-	job := &fakeJob{id: fmt.Sprintf("job-%06d", f.nextJob), segments: append([]string(nil), body.Segments...), state: jobCreated}
+	job := &fakeJob{
+		id: fmt.Sprintf("job-%06d", f.nextJob), segments: append([]string(nil), body.Segments...),
+		targets: append([]string(nil), body.TargetSegments...), state: jobCreated,
+	}
 	f.jobs[job.id] = job
 	writeFakeJSON(w, http.StatusOK, map[string]any{"success": true, "job_id": job.id, "status": job.state})
 }

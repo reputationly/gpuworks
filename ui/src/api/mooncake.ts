@@ -46,6 +46,7 @@ export interface MooncakePool {
   segment_count: number;
   mapped_segments: number;
   unmapped_segments: number;
+  drained_unknown_segments: number;
   external_segments: number;
   capacity_bytes: number;
   allocatable_bytes: number;
@@ -76,6 +77,7 @@ export interface MooncakeInventoryGroup {
   reason?: string;
   managed: boolean;
   external?: boolean;
+  blocking: boolean;
   protected?: boolean;
   segment_count: number;
   capacity_bytes: number;

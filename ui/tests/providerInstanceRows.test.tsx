@@ -23,6 +23,7 @@ const { default: userEvent } = await import("@testing-library/user-event");
 const { default: ProviderResources } = await import("../src/pages/platforms/ProviderResources.tsx");
 const { FeedbackHost, message } = await import("../src/ui-kit/feedback/index.tsx");
 const { api } = await import("../src/api.ts");
+const { APIError } = await import("../src/apiError.ts");
 type CloudProvider = import("../src/api.ts").CloudProvider;
 type KindResource = import("../src/api.ts").KindResource;
 type ProviderInstance = import("../src/api.ts").ProviderInstance;
@@ -333,6 +334,35 @@ test("powering on needs no question: one click sends it; while it is on its way 
   await waitFor(() => assert.deepEqual(toasts(), ["Power-on request sent"]));
   await waitFor(() => assert.equal(server.reads, 2));
   await waitFor(() => assert.equal(powerOn("train-01").disabled, false));
+});
+
+test("an administrator can force power off only after the Mooncake master is unreachable", async () => {
+  serve([instance()]);
+  const sent: unknown[] = [];
+  let attempts = 0;
+  Object.assign(api, {
+    powerProviderInstance: async (...args: unknown[]) => {
+      sent.push(args);
+      attempts += 1;
+      if (attempts === 1) {
+        throw new APIError("MOONCAKE_MASTER_UNAVAILABLE", undefined, "Mooncake master unavailable", 409);
+      }
+      return { status: "ok" };
+    },
+  });
+  const user = mount();
+  const row = await instanceRow("train-01");
+  await user.click(within(row).getByRole("button", { name: "Power off" }));
+  const ask = await screen.findByRole("dialog", { name: "Power off this instance?" });
+  await user.click(within(ask).getByRole("button", { name: "Power off" }));
+  const force = await screen.findByRole("dialog", { name: "Force power off?" });
+  assert.match(force.textContent ?? "", /Mooncake master is unreachable/);
+  await user.click(within(force).getByRole("button", { name: "Force power off" }));
+  await waitFor(() => assert.deepEqual(sent, [
+    [1, "i-uf6train01", "off"],
+    [1, "i-uf6train01", "off", true],
+  ]));
+  await waitFor(() => assert.deepEqual(toasts(), ["Power-off request sent"]));
 });
 
 for (const [action, button, confirm] of [["on", "Power on", false], ["off", "Power off", true]] as const) {

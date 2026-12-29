@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
@@ -63,10 +65,10 @@ func ownershipUnknownRefusal(detail string) error {
 
 // checkNodeStop is the stop/uninstall gate. It reads every configured pool
 // and uses the one ownership resolver shared with the UI and controller.
-// Unknown segments in any pool block removal; explicitly declared foreign
-// segments do not. A declared GPUWorks node's task is verified against the
-// same fresh listing.
-func (m *Module) checkNodeStop(ctx context.Context, node *store.Node, actor string) error {
+// Unknown segments that may still hold data block removal; declared foreign
+// segments and DRAINED segments without an owner do not. A declared GPUWorks
+// node's task is verified against the same fresh listing.
+func (m *Module) checkNodeStop(ctx context.Context, node *store.Node, actor string, req deployment.NodeStopRequest) error {
 	if node == nil {
 		return fmt.Errorf("mooncake: node stop gate received no node")
 	}
@@ -87,6 +89,7 @@ func (m *Module) checkNodeStop(ctx context.Context, node *store.Node, actor stri
 	}
 	reads := m.readPools(ctx, nodes)
 	now := m.now().UTC()
+	unreachable := make([]string, 0)
 	for _, p := range m.cfg.pools {
 		if p.protects(info) {
 			return protectedRefusal()
@@ -96,11 +99,90 @@ func (m *Module) checkNodeStop(ctx context.Context, node *store.Node, actor stri
 			continue
 		}
 		if read.Err != nil {
-			return masterUnavailableRefusal(read.Err)
+			unreachable = append(unreachable, p.name)
+			continue
 		}
-		unknown := read.Ownership.unknown()
+		unknown := read.Ownership.blockingUnknown()
 		if len(unknown) > 0 {
 			return ownershipUnknownRefusal(unknownDetail(p.name, unknown))
+		}
+	}
+
+	forceAdmin := req.Force && req.Administrator
+	if forceAdmin && req.Purpose == deployment.NodeStopDelete && len(unreachable) == 0 &&
+		node.ConnectionState() == store.NodeStateOffline && !hasLiveOwnedSegments(reads, node.UUID) {
+		return m.authorizeForcedStop(node, actor, req, "node is offline; all masters are reachable; no live Mooncake segment remains", unreachable, now)
+	}
+	if forceAdmin && isProviderStopPurpose(req.Purpose) && len(unreachable) > 0 {
+		if err := m.evaluateReachableNodeStop(ctx, node, actor, tasks, reads, now); err != nil {
+			return err
+		}
+		return m.authorizeForcedStop(node, actor, req,
+			"Mooncake master unavailable for pool(s) "+strings.Join(unreachable, ", ")+"; every reachable pool was verified", unreachable, now)
+	}
+	if len(unreachable) > 0 {
+		var firstErr error
+		for _, name := range unreachable {
+			if read := readForPool(reads, name); read != nil && read.Err != nil {
+				firstErr = read.Err
+				break
+			}
+		}
+		if firstErr == nil {
+			firstErr = fmt.Errorf("no answer")
+		}
+		return masterUnavailableRefusal(fmt.Errorf("pool(s) %s: %w", strings.Join(unreachable, ", "), firstErr))
+	}
+	return m.evaluateReachableNodeStop(ctx, node, actor, tasks, reads, now)
+}
+
+func isProviderStopPurpose(purpose deployment.NodeStopPurpose) bool {
+	return purpose == deployment.NodeStopProviderPowerOff || purpose == deployment.NodeStopProviderRelease
+}
+
+// hasLiveOwnedSegments reports whether a reachable pool still lists a segment
+// owned by this node in any state other than DRAINED. The caller has already
+// required all pools to be reachable, so an absent segment is not counted.
+func hasLiveOwnedSegments(reads []poolRead, nodeUUID string) bool {
+	for i := range reads {
+		read := &reads[i]
+		if read.Err != nil {
+			continue
+		}
+		for _, owned := range read.Ownership.ownedBy(nodeUUID) {
+			if listingStatusName(owned.Segment.Status) != segmentDrained {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// authorizeForcedStop records the explicit administrator bypass before the
+// caller is allowed to continue. Failing to record it keeps the node.
+func (m *Module) authorizeForcedStop(
+	node *store.Node, actor string, req deployment.NodeStopRequest, reason string, unreachable []string, now time.Time,
+) error {
+	detail := fmt.Sprintf("force stop authorized: purpose=%s; administrator=true; %s", req.Purpose, reason)
+	if err := m.repo.appendEvent(node.UUID, "", "force_stop", "", "", actor, detail, now); err != nil {
+		return drainFailedRefusal("could not record the Mooncake force-stop audit: " + err.Error())
+	}
+	m.log.Warn("Mooncake force stop authorized", "node_uuid", node.UUID, "actor", actor,
+		"purpose", req.Purpose, "reason", reason, "unreachable_pools", strings.Join(unreachable, ","))
+	return nil
+}
+
+// evaluateReachableNodeStop runs the normal per-pool task checks against every
+// reachable pool. Unreachable pools are skipped; the caller has already
+// decided how to report or bypass them.
+func (m *Module) evaluateReachableNodeStop(
+	ctx context.Context, node *store.Node, actor string, tasks []task, reads []poolRead, now time.Time,
+) error {
+	info := nodeInfoFromNode(node)
+	for _, p := range m.cfg.pools {
+		read := readForPool(reads, p.name)
+		if read == nil || read.Err != nil {
+			continue
 		}
 		owned := read.Ownership.ownedBy(node.UUID)
 		var t *task

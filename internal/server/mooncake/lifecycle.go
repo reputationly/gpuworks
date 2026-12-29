@@ -5,6 +5,7 @@ import (
 	"net"
 	"strings"
 
+	"gpuworks.ai/gpuworks/internal/server/deployment"
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
@@ -98,10 +99,17 @@ func (m *Module) NodeDeleted(_ context.Context, nodeUUID, actor string) {
 // node deletion, including force removal; force only skips the SSH agent
 // uninstall, never the Mooncake drain requirement.
 func (m *Module) AllowNodeStop(ctx context.Context, node *store.Node, actor string) error {
+	return m.AllowNodeStopRequest(ctx, node, actor, deployment.NodeStopRequest{})
+}
+
+// AllowNodeStopRequest is the request-aware form of the stop gate. The
+// generic AllowNodeStop remains for callers that do not distinguish force
+// deletion from a cloud stop.
+func (m *Module) AllowNodeStopRequest(ctx context.Context, node *store.Node, actor string, req deployment.NodeStopRequest) error {
 	if !m.enabled() {
 		return nil
 	}
-	return m.checkNodeStop(ctx, node, actor)
+	return m.checkNodeStop(ctx, node, actor, req)
 }
 
 func (m *Module) nodeProtected(nodeUUID string) bool {

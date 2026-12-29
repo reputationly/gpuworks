@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type CloudProvider, type KubeCluster, type ProviderInstance, type ProviderKindInfo } from "../../api";
+import { APIError } from "../../apiError";
 import ProviderInstallModal from "../../components/ProviderInstallModal";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "../../components/ui/table";
-import { message } from "../../ui-kit/feedback";
+import { confirm, message } from "../../ui-kit/feedback";
 import { Notice } from "../../ui-kit/Notice";
 import { ConsoleIcon } from "../../ui-kit/consoleIcons";
 import { formatTime } from "../../i18n/datetime";
@@ -92,13 +93,28 @@ export default function ProviderResources({ provider, kindInfo, refreshKey, entr
     if (refreshKey !== firstKey.current) { clusters.load(); hpc.load({ fresh: true }); }
   }, [refreshKey]);
 
-  const power = async (inst: ProviderInstance, action: "on" | "off") => {
+  const power = async (inst: ProviderInstance, action: "on" | "off", force = false) => {
     setPowering(`${inst.external_id}:${action}`);
     try {
-      await api.powerProviderInstance(provider.id, inst.external_id, action);
+      if (force) {
+        await api.powerProviderInstance(provider.id, inst.external_id, action, true);
+      } else {
+        await api.powerProviderInstance(provider.id, inst.external_id, action);
+      }
       message.success(t(action === "on" ? "instances.message.powerOnSent" : "instances.message.powerOffSent"));
       load();
     } catch (e) {
+      if (admin && action === "off" && !force && e instanceof APIError && e.code === "MOONCAKE_MASTER_UNAVAILABLE") {
+        confirm({
+          title: t("instances.forcePowerOffTitle"),
+          content: t("instances.forcePowerOffHint"),
+          okText: t("instances.forcePowerOff"),
+          cancelText: t("instances.cancel"),
+          okButtonProps: { danger: true },
+          onOk: async () => { await power(inst, "off", true); },
+        });
+        return;
+      }
       message.error(t("instances.message.actionFailed", { detail: (e as Error).message }));
     } finally {
       setPowering(null);

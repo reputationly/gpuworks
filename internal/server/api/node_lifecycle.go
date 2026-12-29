@@ -48,7 +48,10 @@ func (a *apiHandlers) notifyNodeDeleted(ctx context.Context, nodeUUID, actor str
 // cloud instance that is linked to a GPUWorks node. Power-off and release
 // used to go straight to the vendor and could destroy a node's Mooncake client
 // without draining it.
-func (a *apiHandlers) allowProviderNodeStop(ctx context.Context, providerID uint, externalID, actor string) error {
+func (a *apiHandlers) allowProviderNodeStop(
+	ctx context.Context, providerID uint, externalID, actor string, force, administrator bool,
+	purpose deployment.NodeStopPurpose,
+) error {
 	if a.d.Store == nil {
 		return nil
 	}
@@ -70,7 +73,9 @@ func (a *apiHandlers) allowProviderNodeStop(ctx context.Context, providerID uint
 		if gate == nil {
 			continue
 		}
-		if err := gate.AllowNodeStop(ctx, node, actor); err != nil {
+		if err := deployment.AllowNodeStop(ctx, gate, node, actor, deployment.NodeStopRequest{
+			Force: force, Purpose: purpose, Administrator: administrator,
+		}); err != nil {
 			return err
 		}
 	}

@@ -177,6 +177,8 @@ func (m *Module) syncDesiredLocked(node nodeInfo, tasks []task, reads []poolRead
 			if t.JobID == "" {
 				t.JobStartedAt = nil
 				resetJobProgress(t)
+			} else {
+				t.JobStartedAt = &now
 			}
 			if err := m.repo.saveTask(*t, "maintenance_resumed", "node drain requested again before restoration completed", now); err != nil {
 				if errors.Is(err, errTaskDeleted) {
@@ -212,6 +214,12 @@ func (m *Module) syncDesiredLocked(node nodeInfo, tasks []task, reads []poolRead
 }
 
 func (m *Module) reconcileTaskAgainstRead(ctx context.Context, p *pool, node nodeInfo, read *poolRead, t *task, now time.Time) error {
+	if t.Phase == phaseFailed {
+		// A failed task keeps its cause until the operator retries or changes
+		// the scheduling intent. A later successful master read must not wipe
+		// the reason shown in the console and the stop-gate refusal.
+		return nil
+	}
 	if read.Err != nil {
 		if transient(read.Err) {
 			return m.recordError(t, read.Err, now)
@@ -231,8 +239,6 @@ func (m *Module) reconcileTaskAgainstRead(ctx context.Context, p *pool, node nod
 		return m.reconcileDrained(node, read, t, now)
 	case phaseRestoring, phaseAwaitingRemount:
 		return m.reconcileRestoring(ctx, p, node, read, t, now)
-	case phaseFailed:
-		return nil // an operator retry or a restore request is required
 	default:
 		return m.failTask(t, "unknown maintenance phase "+string(t.Phase), now)
 	}
@@ -282,44 +288,6 @@ func (m *Module) failTaskWith(t *task, detail string, now time.Time, keepJob boo
 	return m.repo.saveTask(*t, "drain_failed", detail, now)
 }
 
-func resetJobProgress(t *task) {
-	t.JobState = ""
-	t.JobSucceeded, t.JobFailed, t.JobBlocked, t.JobActive, t.MigratedBytes = 0, 0, 0, 0, 0
-	t.JobMessage = ""
-}
-
-func listingStatusName(status string) string {
-	return strings.ToUpper(strings.TrimSpace(status))
-}
-
-func ownedSegmentNames(ownership ownershipResolution, nodeUUID string) []string {
-	owned := ownership.ownedBy(nodeUUID)
-	names := make([]string, 0, len(owned))
-	for _, segment := range owned {
-		names = append(names, segment.Segment.Name)
-	}
-	return names
-}
-
-// pruneUnownedSegments drops tracked segments that are still mounted in the
-// pool but are now classified as external, unknown or owned by another node.
-// A segment that is simply absent stays tracked so its drain proof can be
-// checked.
-func pruneUnownedSegments(t *task, nodeUUID string, ownership ownershipResolution) bool {
-	out := t.Segments[:0]
-	removed := false
-	for _, segment := range t.Segments {
-		resolved, present := ownership.ByName[segment.Name]
-		if present && !(resolved.Class == ownedByNode && resolved.NodeUUID == nodeUUID) {
-			removed = true
-			continue
-		}
-		out = append(out, segment)
-	}
-	t.Segments = out
-	return removed
-}
-
 // reconcileDraining converges a task towards DRAINED using this tick's
 // listing. It never sets a segment to DRAINING before creating a job: the
 // real master only accepts OK sources and sets DRAINING itself. A DRAINING
@@ -361,7 +329,11 @@ func (m *Module) reconcileDraining(ctx context.Context, p *pool, node nodeInfo, 
 			}
 			if !seg.Drained {
 				if t.JobID != "" {
-					return m.failTaskKeepingJob(t, "segment "+seg.Name+" is not mounted on the master", now)
+					// A tracked job may already have succeeded before the
+					// client vanished. Poll it before deciding that this
+					// segment is an unrecoverable failure. A successful job
+					// marks its covered segments drained in advanceDrainJob.
+					continue
 				}
 				return m.failTask(t, "segment "+seg.Name+" is not mounted on the master", now)
 			}
@@ -441,10 +413,16 @@ func (m *Module) reconcileDraining(ctx context.Context, p *pool, node nodeInfo, 
 	}
 
 	if t.JobID != "" {
-		// The job was either still active, became terminal, or disappeared.
-		// Whatever the result, the next tick consumes fresh listing state
-		// before another job is considered.
-		return m.advanceDrainJob(ctx, p, t, now)
+		if err := m.advanceDrainJob(ctx, p, t, now); err != nil {
+			return err
+		}
+		if t.JobID != "" || t.Phase == phaseFailed || t.Phase == phaseDrained {
+			return nil
+		}
+		// The job is resolved (success, terminal failure or gone). Continue
+		// with the updated segment proofs: a successful job may have made
+		// disappeared segments safe, and a lost job lets the pending check
+		// report exactly which segments still cannot be proven drained.
 	}
 	if waiting {
 		return nil
@@ -459,6 +437,9 @@ func (m *Module) reconcileDraining(ctx context.Context, p *pool, node nodeInfo, 
 			return nil // a segment is under an untracked active job
 		}
 		if seg.ObservedStatus != segmentOK {
+			if seg.ObservedStatus == "ABSENT" {
+				return m.failTask(t, "segment "+seg.Name+" is not mounted and no successful drain job covers it", now)
+			}
 			if t.JobID != "" {
 				return m.failTaskKeepingJob(t, fmt.Sprintf("segment %s is in status %s", seg.Name, seg.ObservedStatus), now)
 			}
@@ -479,8 +460,12 @@ func (m *Module) reconcileDraining(ctx context.Context, p *pool, node nodeInfo, 
 		names = append(names, seg.Name)
 	}
 	sort.Strings(names)
+	targets, err := drainTargets(p, read, names)
+	if err != nil {
+		return m.failTask(t, err.Error(), now)
+	}
 	created, err := p.client.CreateDrainJob(ctx, DrainJobRequest{
-		Segments: names, TargetSegments: p.targetSegments, MaxConcurrency: p.maxConcurrency,
+		Segments: names, TargetSegments: targets, MaxConcurrency: p.maxConcurrency,
 	})
 	if err != nil {
 		if transient(err) {

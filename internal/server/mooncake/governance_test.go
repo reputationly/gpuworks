@@ -69,13 +69,18 @@ func TestTimeoutCancelFailureRetainsJobAndRetryDoesNotConflict(t *testing.T) {
 	if err != nil || retried != 1 || tasks[0].JobID != job.id {
 		t.Fatalf("retry = (%d, %+v, %v), want the same job id", retried, tasks, err)
 	}
-	clock = clock.Add(time.Second)
+	clock = clock.Add(500 * time.Millisecond)
 	reconcileNow(t, m)
 	if len(f.jobIDs()) != 1 {
 		t.Fatalf("retry created a second job while the first was active: %v", f.jobIDs())
 	}
+	if tsk := taskFor(t, m, node.UUID, "primary"); tsk == nil || tsk.JobID != job.id || tsk.Phase != phaseDraining {
+		t.Fatalf("retry did not get a fresh timeout window: %+v", tsk)
+	}
+	clock = clock.Add(time.Second)
+	reconcileNow(t, m)
 	if tsk := taskFor(t, m, node.UUID, "primary"); tsk == nil || tsk.JobID != job.id || tsk.Phase != phaseFailed {
-		t.Fatalf("task after retry while cancel still refused = %+v", tsk)
+		t.Fatalf("task after the fresh timeout window while cancel still refused = %+v", tsk)
 	}
 
 	// Let the in-flight moves finish, retry once to cancel the timed-out job,
@@ -84,6 +89,7 @@ func TestTimeoutCancelFailureRetainsJobAndRetryDoesNotConflict(t *testing.T) {
 	if _, _, err := m.retryNode(ctx, node.UUID, "admin"); err != nil {
 		t.Fatal(err)
 	}
+	clock = clock.Add(2 * time.Second)
 	reconcileNow(t, m)
 	tsk = taskFor(t, m, node.UUID, "primary")
 	if tsk == nil || tsk.JobID != "" || tsk.Phase != phaseFailed || !strings.Contains(tsk.LastError, "canceled") {
@@ -351,5 +357,18 @@ func TestConfigRejectsOwnershipConflicts(t *testing.T) {
 	cfg.Pools[0].ForeignSegments = []string{"seg-a"}
 	if _, err := compileConfig(cfg); err == nil {
 		t.Fatal("a segment both mapped and declared foreign was accepted")
+	}
+	cfg = base()
+	cfg.Pools[0].NodeSegments = []NodeSegmentsEntry{
+		{Node: "node-a", Hosts: []string{"storage-a"}},
+		{Node: "node-b", Hosts: []string{"storage-a:1234"}},
+	}
+	if _, err := compileConfig(cfg); err == nil {
+		t.Fatal("one endpoint host mapped to two nodes was accepted")
+	}
+	cfg = base()
+	cfg.Pools[0].NodeSegments = []NodeSegmentsEntry{{Node: "node-a"}}
+	if _, err := compileConfig(cfg); err == nil {
+		t.Fatal("an empty node ownership entry was accepted")
 	}
 }

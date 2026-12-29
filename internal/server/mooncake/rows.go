@@ -478,11 +478,18 @@ func (r *repository) retryFailedForNode(nodeUUID, actor string, now time.Time) (
 			return err
 		}
 		for _, row := range rows {
+			updates := map[string]any{
+				"phase": string(phaseDraining), "last_error": "", "actor": actor, "updated_at": now,
+			}
+			if row.JobID != "" {
+				// A retry starts a fresh drain_timeout window for a job that
+				// is still running; otherwise a large cache would time out
+				// again on the very next reconcile tick.
+				updates["job_started_at"] = now
+			}
 			result := tx.Model(&maintenanceRow{}).
 				Where("id = ? AND phase = ?", row.ID, string(phaseFailed)).
-				Updates(map[string]any{
-					"phase": string(phaseDraining), "last_error": "", "actor": actor, "updated_at": now,
-				})
+				Updates(updates)
 			if result.Error != nil {
 				return result.Error
 			}

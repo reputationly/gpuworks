@@ -49,15 +49,16 @@ type inventorySnapshot struct {
 }
 
 type inventoryPool struct {
-	SegmentCount     int
-	MappedSegments   int
-	UnmappedSegments int
-	ExternalSegments int
-	CapacityBytes    int64
-	AllocatableBytes int64
-	UsedBytes        int64
-	RefreshedAt      time.Time
-	Stale            bool
+	SegmentCount           int
+	MappedSegments         int
+	UnmappedSegments       int
+	DrainedUnknownSegments int
+	ExternalSegments       int
+	CapacityBytes          int64
+	AllocatableBytes       int64
+	UsedBytes              int64
+	RefreshedAt            time.Time
+	Stale                  bool
 }
 
 type inventoryGroup struct {
@@ -69,6 +70,7 @@ type inventoryGroup struct {
 	Reason           string
 	Managed          bool
 	External         bool
+	Blocking         bool
 	Protected        bool
 	Segments         []inventorySegment
 	CapacityBytes    int64
@@ -279,10 +281,15 @@ func inventoryForPool(p *pool, ownership ownershipResolution, now time.Time) (in
 				Reason: "declared in foreign_segments",
 			}
 		default:
-			out.UnmappedSegments++
+			blocking := listingStatusName(segment.Status) != segmentDrained
+			if blocking {
+				out.UnmappedSegments++
+			} else {
+				out.DrainedUnknownSegments++
+			}
 			key = "unknown|" + segment.Name
 			groups[key] = &inventoryGroup{
-				Pool: p.name, Label: segment.Name, Kind: unknownOwner, Reason: resolved.Reason,
+				Pool: p.name, Label: segment.Name, Kind: unknownOwner, Reason: resolved.Reason, Blocking: blocking,
 			}
 		}
 		group := groups[key]

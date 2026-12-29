@@ -17,6 +17,36 @@ func (f stopGateFunc) AllowNodeStop(ctx context.Context, node *store.Node, actor
 	return f(ctx, node, actor)
 }
 
+type stopGateRequestFunc func(context.Context, *store.Node, string, NodeStopRequest) error
+
+func (f stopGateRequestFunc) AllowNodeStop(ctx context.Context, node *store.Node, actor string) error {
+	return f(ctx, node, actor, NodeStopRequest{})
+}
+
+func (f stopGateRequestFunc) AllowNodeStopRequest(ctx context.Context, node *store.Node, actor string, req NodeStopRequest) error {
+	return f(ctx, node, actor, req)
+}
+
+func TestNodeStopGateReceivesForcePurposeAndAdministrator(t *testing.T) {
+	f := newNodeDeleteFake()
+	var got NodeStopRequest
+	how := NodeDeletion{
+		Force: true,
+		By:    store.Deleter{PlatformAdministrator: true},
+		Audit: store.Audit{ActorName: "admin"},
+		StopGates: []NodeStopGate{stopGateRequestFunc(func(_ context.Context, _ *store.Node, _ string, req NodeStopRequest) error {
+			got = req
+			return nil
+		})},
+	}
+	if err := f.deleteNode(t, how); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Force || got.Purpose != NodeStopDelete || !got.Administrator {
+		t.Fatalf("gate request = %+v, want force delete requested by a platform administrator", got)
+	}
+}
+
 func TestNodeStopGateRunsBeforeReservationAndUninstall(t *testing.T) {
 	f := newNodeDeleteFake()
 	gateErr := messages.NewProductError("MOONCAKE_TEST_REFUSED", "Mooncake says wait", map[string]any{"phase": "draining"})

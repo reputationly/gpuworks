@@ -30,6 +30,7 @@
     "segments": "Segments",
     "usage": "Pool usage",
     "unmapped": "{{count}} unclassified",
+    "drainedUnknown": "{{count}} drained / no owner",
     "external": "{{count}} declared external",
     "stale": "Showing last known data; master is currently unreachable",
     "count": "{{count}}",
@@ -88,7 +89,7 @@
   },
   "inventory": {
     "title": "Node-local Mooncake pools",
-    "description": "Segments registered by each node. Unknown ownership blocks removal; declared external segments are read-only.",
+    "description": "Segments registered by each node. Unknown ownership still holding data blocks removal; declared external segments are read-only.",
     "refreshedAt": "Updated {{time}}",
     "empty": "No mounted segments are reported by the master.",
     "node": "Node / local pool",
@@ -97,6 +98,7 @@
     "usage": "Capacity usage",
     "segmentCount": "{{count}} segment(s)",
     "unknown": "Unknown owner",
+    "drainedUnknown": "Drained, no owner",
     "external": "Declared external",
     "protected": "Protected"
   },
@@ -143,6 +145,7 @@
     "restore_requested": "Restore requested",
     "drain_job_created": "Drain job created",
     "drain_job_succeeded": "Drain job succeeded",
+    "force_stop": "Force stop authorized",
     "drain_job_lost": "Drain job no longer found on master",
     "drain_failed": "Drain failed",
     "drain_completed": "Drain completed",

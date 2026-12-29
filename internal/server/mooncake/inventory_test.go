@@ -190,3 +190,76 @@ func TestForeignSegmentsAreDeclaredExternalAndDoNotNeedOwners(t *testing.T) {
 		t.Fatalf("foreign inventory = %+v", got.Inventory)
 	}
 }
+
+func TestHostAliasTracksSegmentWhenClientPortChanges(t *testing.T) {
+	f := newFakeMaster(t)
+	f.addSegment("storage-a:13614", "storage-a:13614", 4<<30, 0)
+	m, _ := newTestModule(t, f.server.URL, func(cfg *Config) {
+		cfg.Pools[0].NodeSegments = []NodeSegmentsEntry{{Node: "node-a", Hosts: []string{"storage-a"}}}
+	})
+	m.nodeFacts = func(context.Context) ([]nodeInfo, error) {
+		return []nodeInfo{{ID: 1, UUID: "node-a", Name: "node-a", Address: "192.0.2.10", Hostname: "node-a.example"}}, nil
+	}
+	m.refreshInventories(context.Background())
+	got := statusOf(t, m, "")
+	if got.Pools[0].MappedSegments != 1 || got.Pools[0].UnmappedSegments != 0 || len(got.Inventory) != 1 ||
+		got.Inventory[0].NodeUUID != "node-a" || got.Inventory[0].Kind != string(ownedByNode) {
+		t.Fatalf("first random-port inventory = %+v / %+v", got.Pools[0], got.Inventory)
+	}
+
+	f.removeSegment("storage-a:13614")
+	f.addSegment("storage-a:12339", "storage-a:12339", 4<<30, 0)
+	m.refreshInventories(context.Background())
+	got = statusOf(t, m, "")
+	if got.Pools[0].MappedSegments != 1 || got.Pools[0].UnmappedSegments != 0 || len(got.Inventory) != 1 ||
+		got.Inventory[0].NodeUUID != "node-a" || got.Inventory[0].Segments[0].Name != "storage-a:12339" {
+		t.Fatalf("inventory after client port changed = %+v / %+v", got.Pools[0], got.Inventory)
+	}
+}
+
+func TestStaticSegmentAndHostAliasConflictIsUnknown(t *testing.T) {
+	f := newFakeMaster(t)
+	f.addSegment("seg-x", "storage-a:12339", 4<<30, 0)
+	m, _ := newTestModule(t, f.server.URL, func(cfg *Config) {
+		cfg.Pools[0].NodeSegments = []NodeSegmentsEntry{
+			{Node: "node-a", Hosts: []string{"storage-a"}},
+			{Node: "node-b", Segments: []string{"seg-x"}},
+		}
+	})
+	m.nodeFacts = func(context.Context) ([]nodeInfo, error) {
+		return []nodeInfo{
+			{ID: 1, UUID: "node-a", Name: "node-a", Address: "192.0.2.10"},
+			{ID: 2, UUID: "node-b", Name: "node-b", Address: "192.0.2.11"},
+		}, nil
+	}
+	m.refreshInventories(context.Background())
+	got := statusOf(t, m, "")
+	if got.Pools[0].UnmappedSegments != 1 || got.Pools[0].MappedSegments != 0 {
+		t.Fatalf("conflicting static ownership pool counts = %+v", got.Pools[0])
+	}
+	if len(got.Inventory) != 1 || got.Inventory[0].Kind != string(unknownOwner) ||
+		!got.Inventory[0].Blocking || got.Inventory[0].Reason == "" {
+		t.Fatalf("conflicting static ownership inventory = %+v", got.Inventory)
+	}
+}
+
+func TestInventoryDistinguishesDrainedUnknownFromBlockingUnknown(t *testing.T) {
+	f := newFakeMaster(t)
+	f.addSegment("seg-orphan", "198.51.100.20:50052", 4<<30, 0)
+	f.setSegmentStatus("seg-orphan", segmentDrained)
+	m, _ := newTestModule(t, f.server.URL, nil)
+	m.nodeFacts = func(context.Context) ([]nodeInfo, error) {
+		return []nodeInfo{{ID: 1, UUID: "node-a", Name: "node-a", Address: "192.0.2.10"}}, nil
+	}
+	m.refreshInventories(context.Background())
+	got := statusOf(t, m, "")
+	pool := got.Pools[0]
+	if pool.UnmappedSegments != 0 || pool.DrainedUnknownSegments != 1 || pool.MappedSegments != 0 ||
+		pool.SegmentCount != 1 || pool.CapacityBytes != 4<<30 || pool.AllocatableBytes != 0 {
+		t.Fatalf("drained-unknown pool counts = %+v", pool)
+	}
+	if len(got.Inventory) != 1 || got.Inventory[0].Kind != string(unknownOwner) ||
+		got.Inventory[0].Blocking || got.Inventory[0].Segments[0].Status != segmentDrained {
+		t.Fatalf("drained-unknown inventory = %+v", got.Inventory)
+	}
+}

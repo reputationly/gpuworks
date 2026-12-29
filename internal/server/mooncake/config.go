@@ -61,10 +61,13 @@ type PoolConfig struct {
 
 // NodeSegmentsEntry declares segment ownership for a node. A static mapping
 // wins over te_endpoint address matching, including for a segment whose
-// endpoint happens to match another node.
+// endpoint happens to match another node. Segments are exact names; Hosts
+// match the te_endpoint host without its (possibly random) port. At least one
+// of the two must be present.
 type NodeSegmentsEntry struct {
 	Node     string   `yaml:"node"`
 	Segments []string `yaml:"segments"`
+	Hosts    []string `yaml:"hosts"`
 }
 
 type compiledConfig struct {
@@ -82,6 +85,7 @@ type pool struct {
 	targetSegments  []string
 	protected       map[string]bool
 	nodeSegments    map[string][]string
+	nodeHosts       map[string][]string
 	foreignSegments []string
 	foreign         map[string]bool
 }
@@ -182,7 +186,9 @@ func compilePool(pc PoolConfig) (*pool, error) {
 		protected[node] = true
 	}
 	nodeSegments := map[string][]string{}
+	nodeHosts := map[string][]string{}
 	segmentNode := map[string]string{}
+	hostNode := map[string]string{}
 	for i, entry := range pc.NodeSegments {
 		node := strings.TrimSpace(entry.Node)
 		if node == "" {
@@ -195,15 +201,26 @@ func compilePool(pc PoolConfig) (*pool, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(segments) == 0 {
-			return nil, fmt.Errorf("node_segments[%d].segments must name at least one segment", i)
+		hosts, err := uniqueHosts(entry.Hosts, fmt.Sprintf("node_segments[%d].hosts", i))
+		if err != nil {
+			return nil, err
+		}
+		if len(segments) == 0 && len(hosts) == 0 {
+			return nil, fmt.Errorf("node_segments[%d] must name at least one segment or host", i)
 		}
 		nodeSegments[node] = segments
+		nodeHosts[node] = hosts
 		for _, segment := range segments {
 			if other, exists := segmentNode[segment]; exists && other != node {
 				return nil, fmt.Errorf("node_segments maps segment %q to both %q and %q", segment, other, node)
 			}
 			segmentNode[segment] = node
+		}
+		for _, host := range hosts {
+			if other, exists := hostNode[host]; exists && other != node {
+				return nil, fmt.Errorf("node_segments maps host %q to both %q and %q", host, other, node)
+			}
+			hostNode[host] = node
 		}
 	}
 	foreign, err := uniqueStrings(pc.ForeignSegments, "foreign_segments")
@@ -226,9 +243,29 @@ func compilePool(pc PoolConfig) (*pool, error) {
 		targetSegments:  targets,
 		protected:       protected,
 		nodeSegments:    nodeSegments,
+		nodeHosts:       nodeHosts,
 		foreignSegments: foreign,
 		foreign:         foreignSet,
 	}, nil
+}
+
+// uniqueHosts normalizes configured endpoint hosts to the form used for
+// te_endpoint matching: lowercase, without a port or IPv6 brackets.
+func uniqueHosts(values []string, field string) ([]string, error) {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		host := hostOnly(value)
+		if host == "" {
+			return nil, fmt.Errorf("%s contains an empty host", field)
+		}
+		if seen[host] {
+			return nil, fmt.Errorf("%s repeats %q", field, host)
+		}
+		seen[host] = true
+		out = append(out, host)
+	}
+	return out, nil
 }
 
 // protects reports whether the node is in the explicit protected list or its

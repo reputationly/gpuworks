@@ -60,7 +60,9 @@ func TestRealMooncakeDrainGateAndRemount(t *testing.T) {
 		cfg.Pools[0].DrainTimeout = "30s"
 		cfg.Pools[0].Timeout = "5s"
 		cfg.Pools[0].MaxConcurrency = 2
-		cfg.Pools[0].TargetSegments = []string{target}
+		// Include the source deliberately: the module must remove it before
+		// calling the real master, which rejects a source/target overlap.
+		cfg.Pools[0].TargetSegments = []string{source, target}
 		cfg.Pools[0].NodeSegments = []NodeSegmentsEntry{
 			{Node: "real-node-a", Segments: []string{source}},
 			{Node: "real-node-b", Segments: []string{target}},

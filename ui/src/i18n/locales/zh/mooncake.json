@@ -30,6 +30,7 @@
     "segments": "Segment",
     "usage": "池使用率",
     "unmapped": "{{count}} 个无法归属",
+    "drainedUnknown": "{{count}} 个已排空无归属",
     "external": "{{count}} 个已声明外部",
     "stale": "显示上次成功数据，当前无法访问 master",
     "count": "{{count}}",
@@ -88,7 +89,7 @@
   },
   "inventory": {
     "title": "节点本地 Mooncake 容量",
-    "description": "节点注册的 segment；未知归属会阻止卸载，外部段只读。",
+    "description": "节点注册的 segment；未知归属且仍有数据会阻止卸载，外部段只读。",
     "refreshedAt": "更新于 {{time}}",
     "empty": "master 当前没有报告已挂载的 segment。",
     "node": "节点 / 本地池",
@@ -97,6 +98,7 @@
     "usage": "容量使用",
     "segmentCount": "{{count}} 个 segment",
     "unknown": "归属未知",
+    "drainedUnknown": "已排空、无归属",
     "external": "已声明外部",
     "protected": "受保护"
   },
@@ -143,6 +145,7 @@
     "restore_requested": "已请求恢复",
     "drain_job_created": "已创建排空任务",
     "drain_job_succeeded": "排空任务成功",
+    "force_stop": "已授权强制停止",
     "drain_job_lost": "master 上已找不到排空任务",
     "drain_failed": "排空失败",
     "drain_completed": "排空完成",

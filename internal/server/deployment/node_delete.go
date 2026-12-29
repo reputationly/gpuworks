@@ -103,7 +103,10 @@ func (d *NodeDeleter) Delete(ctx context.Context, uuid string, how NodeDeletion)
 		if gate == nil {
 			continue
 		}
-		if err := gate.AllowNodeStop(ctx, node, how.Audit.ActorName); err != nil {
+		req := NodeStopRequest{
+			Force: how.Force, Purpose: NodeStopDelete, Administrator: how.By.PlatformAdministrator,
+		}
+		if err := AllowNodeStop(ctx, gate, node, how.Audit.ActorName, req); err != nil {
 			return conflict(err)
 		}
 	}

@@ -55,10 +55,11 @@ export const providersApi = {
     id: number,
     externalId: string,
     action: "on" | "off",
+    force = false,
   ) =>
     sendJSON<void>(
       `POST`,
-      `/api/v1/providers/${id}/instances/${externalId}/power`,
+      `/api/v1/providers/${id}/instances/${externalId}/power${force && action === "off" ? "?force=true" : ""}`,
       { action },
     ),
   installAgent: (id: number, body: ProviderInstallRequest) =>
