@@ -1,0 +1,141 @@
+name: internal-dev-build
+
+# Fast internal development build for the GPUWorks server packages.
+# This is intentionally NOT the upstream release workflow and does not publish to
+# the official GPUWorks distribution channels. It relies on upstream CI for
+# production gates. Use it for quick staging builds on any feature branch.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GPUWORKS_USAGE_REPORT: "off"
+
+concurrency:
+  group: internal-dev-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      release_id: ${{ steps.meta.outputs.release_id }}
+      tag: ${{ steps.meta.outputs.tag }}
+      built_at: ${{ steps.meta.outputs.built_at }}
+    steps:
+      - id: meta
+        run: |
+          short="${GITHUB_SHA:0:8}"
+          release_id="internal-${short}-r${GITHUB_RUN_NUMBER}"
+          echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
+          echo "tag=${release_id}" >> "$GITHUB_OUTPUT"
+          echo "built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: npm ci --no-audit --no-fund
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - run: make seed-manifest
+      - uses: actions/upload-artifact@v5
+        with:
+          name: internal-webui-dist
+          path: internal/server/webui/dist/
+          retention-days: 1
+      - uses: actions/upload-artifact@v5
+        with:
+          name: internal-seed-catalog-manifest
+          path: bin/seed-catalog/manifest.yaml
+          retention-days: 1
+
+  build:
+    needs: [meta, prepare]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SEED_CATALOG_MANIFEST: bin/seed-catalog/manifest.yaml
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v5
+        with:
+          name: internal-seed-catalog-manifest
+          path: bin/seed-catalog/
+      - uses: actions/download-artifact@v5
+        with:
+          name: internal-webui-dist
+          path: internal/server/webui/dist/
+      - run: command -v zstd >/dev/null || { sudo apt-get -qq update && sudo apt-get -qq install -y zstd; }
+      - run: make release-packages
+        env:
+          GPUWORKS_RELEASE_ID: ${{ needs.meta.outputs.release_id }}
+          GPUWORKS_RELEASE_CHANNEL: nightly
+          GPUWORKS_RELEASE_OSES: linux
+          GPUWORKS_RELEASE_ARCHES: ${{ matrix.arch }}
+          GPUWORKS_BUILD_COMMIT: ${{ github.sha }}
+          GPUWORKS_BUILT_AT: ${{ needs.meta.outputs.built_at }}
+      - uses: actions/upload-artifact@v5
+        with:
+          name: internal-dist-linux-${{ matrix.arch }}
+          path: dist/
+          retention-days: 30
+
+  release:
+    needs: [meta, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: internal-dist-linux-*
+          path: dist/
+          merge-multiple: true
+      - name: Create internal prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_ID: ${{ needs.meta.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum gpuworks-"${RELEASE_ID}"-linux-*.tar.gz > SHA256SUMS
+          cat > "$RUNNER_TEMP/internal-release-notes.md" <<EOF
+          Internal GPUWorks development build for staging/testing.
+
+          - Commit: ${GITHUB_SHA}
+          - Branch: ${GITHUB_REF_NAME}
+          - Build ID: ${RELEASE_ID}
+          - Channel: nightly
+          - This is not an upstream release and has not passed the full release gates.
+          EOF
+          gh release create "$TAG" --target "$GITHUB_SHA" --prerelease \
+            --title "GPUWorks internal ${RELEASE_ID}" \
+            --notes-file "$RUNNER_TEMP/internal-release-notes.md" \
+            gpuworks-"${RELEASE_ID}"-linux-*.tar.gz SHA256SUMS
