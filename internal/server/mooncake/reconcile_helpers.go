@@ -3,7 +3,44 @@ package mooncake
 import (
 	"fmt"
 	"strings"
+
+	"gpuworks.ai/gpuworks/internal/server/store"
 )
+
+// drainTargetExclusions holds nodes whose segments must not be chosen as a
+// drain destination because those nodes are leaving the pool themselves. It
+// starts from the scheduling intent and stored draining tasks, and learns
+// about a node as soon as this pass creates its job. The latter matters when
+// several nodes drain in one pass: they share the listing captured before the
+// first job existed.
+type drainTargetExclusions struct {
+	nodes map[string]bool
+}
+
+func newDrainTargetExclusions(nodes []nodeInfo, tasks []task) *drainTargetExclusions {
+	out := &drainTargetExclusions{nodes: make(map[string]bool)}
+	for _, node := range nodes {
+		if node.Scheduling == store.NodeDraining {
+			out.nodes[node.UUID] = true
+		}
+	}
+	for _, t := range tasks {
+		if t.Phase == phaseDraining {
+			out.nodes[t.NodeUUID] = true
+		}
+	}
+	return out
+}
+
+func (x *drainTargetExclusions) markNodeDraining(nodeUUID string) {
+	if x != nil && nodeUUID != "" {
+		x.nodes[nodeUUID] = true
+	}
+}
+
+func (x *drainTargetExclusions) excludes(nodeUUID string) bool {
+	return x != nil && nodeUUID != "" && x.nodes[nodeUUID]
+}
 
 func resetJobProgress(t *task) {
 	t.JobState = ""
@@ -26,10 +63,12 @@ func ownedSegmentNames(ownership ownershipResolution, nodeUUID string) []string 
 
 // drainTargets keeps only configured targets that the master will accept for
 // this job: not a source, still present and currently allocatable (OK). A
-// target that is draining, drained or gone is skipped. When the operator
-// configured targets but none are usable, this returns an error instead of
-// passing an empty list (which would let the master pick an arbitrary target).
-func drainTargets(p *pool, read *poolRead, sources []string) ([]string, error) {
+// target that is draining, drained or gone is skipped, as is one belonging to
+// a node that is itself draining or already creating its own job in this pass.
+// When the operator configured targets but none are usable, this returns an
+// error instead of passing an empty list (which would let the master pick an
+// arbitrary target).
+func drainTargets(p *pool, read *poolRead, sources []string, exclusions *drainTargetExclusions) ([]string, error) {
 	if len(p.targetSegments) == 0 {
 		return nil, nil
 	}
@@ -44,6 +83,9 @@ func drainTargets(p *pool, read *poolRead, sources []string) ([]string, error) {
 		}
 		resolved, present := read.Ownership.ByName[target]
 		if !present || listingStatusName(resolved.Segment.Status) != segmentOK {
+			continue
+		}
+		if exclusions.excludes(resolved.NodeUUID) {
 			continue
 		}
 		usable = append(usable, target)

@@ -21,6 +21,7 @@ type fakeMaster struct {
 	jobs             map[string]*fakeJob
 	nextJob          int
 	down             bool
+	conflictJobs     int
 	segmentListCalls int
 	server           *httptest.Server
 }
@@ -95,6 +96,15 @@ func (f *fakeMaster) setDown(down bool) {
 	f.down = down
 }
 
+// conflictNextDrainJob makes the next valid job creation return the 409 the
+// real master uses when a segment's state changed after the controller listed
+// it. Nothing is modified, so a later reconcile can succeed.
+func (f *fakeMaster) conflictNextDrainJob() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.conflictJobs++
+}
+
 func (f *fakeMaster) segmentLists() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -125,6 +135,19 @@ func (f *fakeMaster) latestJob() *fakeJob {
 		return nil
 	}
 	copy := *latest
+	return &copy
+}
+
+func (f *fakeMaster) jobByID(id string) *fakeJob {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	job := f.jobs[id]
+	if job == nil {
+		return nil
+	}
+	copy := *job
+	copy.segments = append([]string(nil), job.segments...)
+	copy.targets = append([]string(nil), job.targets...)
 	return &copy
 }
 
@@ -342,6 +365,11 @@ func (f *fakeMaster) handleDrainJobs(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.conflictJobs > 0 {
+		f.conflictJobs--
+		fakeError(w, http.StatusConflict, -9, "target segment is not allocatable: state changed after the listing")
+		return
+	}
 	seen := map[string]bool{}
 	for _, name := range body.Segments {
 		if seen[name] {

@@ -118,7 +118,7 @@
     "lastJob": "上次任务",
     "lastError": "最后错误",
     "awaitingRemountTitle": "等待 Mooncake 客户端重新挂载",
-    "awaitingRemountWarning": "master 不能把 DRAINED 改回 OK。请重启或重新挂载 mooncake_client，待 segment 恢复 OK。",
+    "awaitingRemountWarning": "master 不能把 DRAINED 改回 OK，请重启或重新挂载 mooncake_client；HTTP 元数据服务建议用 P2PHANDSHAKE。",
     "jobMessage": "Master 消息",
     "segments": "Segment",
     "segmentName": "Segment",

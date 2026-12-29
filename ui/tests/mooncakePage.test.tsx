@@ -189,6 +189,7 @@ test("a DRAINED restore waits for the client remount and explains the step", asy
   await screen.findByText("Mooncake maintenance");
   assert.ok(await screen.findByText("Waiting for the Mooncake client to remount"));
   assert.ok(screen.getByText(/The master cannot change DRAINED back to OK/));
+  assert.ok(screen.getByText(/use P2PHANDSHAKE/));
 });
 
 test("the page renders a load failure when the module is not enabled", async () => {

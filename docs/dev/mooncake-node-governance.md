@@ -34,7 +34,7 @@ extensions:
 - `master_url` 只接受不带凭据、查询参数和 fragment 的 `http`/`https` 地址。Mooncake 0.3.14 的控制接口本身不认证，应只让 GPUWorks server 从受控网络访问 master。
 - `mode` 缺省或为空是 `off`：不注册 API、不挂菜单、不运行控制循环，节点行为与没有模块时一致。`enforce` 至少需要一个池。
 - `reconcile_interval` 为 1 秒到 5 分钟，默认 10 秒。`timeout` 为 500 毫秒到 2 分钟，默认 5 秒。`drain_timeout` 为 1 秒到 24 小时，默认 30 分钟；超时会尝试取消 job 并让维护失败。真实 master 在有迁移任务时会拒绝取消，此时任务保留该 job id 并失败，重试或再次进入恢复会先解决这个 job，不会创建第二个。
-- `max_concurrency` 默认 4，范围 1–64。`target_segments` 可选；每次创建 drain job 时，模块会从当前新鲜列表里只保留**不是本次源 segment、仍然存在且状态为 `OK`** 的目标。目标正在排空、已排空或属于待排空节点时会被过滤掉。如果配置了目标却一个都不可用，任务会失败并说明原因，不会静默改成空列表让 master 任意选择目标。
+- `max_concurrency` 默认 4，范围 1–64。`target_segments` 可选；每次创建 drain job 时，模块会从当前新鲜列表里只保留**不是本次源 segment、仍然存在且状态为 `OK`** 的目标。目标正在排空、已排空或属于待排空节点时会被过滤掉。同一轮里多个节点同时进入排空时共用这套判断，一个节点刚创建的 job 也会立即把它加入排除集合，后处理的节点不会继续用本轮开始时的旧列表把前一个节点选作目标。如果配置了目标却一个都不可用，任务会失败并说明原因，不会静默改成空列表让 master 任意选择目标。
 - `protected_nodes` 写 GPUWorks 节点 UUID。受保护节点不会自动排空，也不会通过节点卸载门禁。若配置里的节点不存在于 GPUWorks，它不会被操作。此外，当 `master_url` 的主机名与某个 GPUWorks 节点的观测地址、主机名或显示名匹配时，该节点也会自动受保护；master 只以独立主机名或 VIP 暴露时应使用 `protected_nodes` 显式列出宿主节点。
 - `node_segments` 为节点 UUID 声明静态归属，**静态映射优先于地址匹配**。`segments` 精确匹配 segment 名称；`hosts` 匹配 `te_endpoint` 的主机部分、忽略端口（大小写不敏感，IPv6 会去括号）。一个条目至少要有 `segments` 或 `hosts` 之一。未被静态映射的 segment，再按 `te_endpoint` 主机匹配 GPUWorks 节点观测到的全部控制面地址（含反向连接地址）、主机名和显示名；必须**唯一**匹配一个节点才算归属。
 - 客户端不指定端口时，segment 名会带随机端口，重启后精确名称会变化。这时可以配置 `hosts`，或者让 `mooncake_client` 使用固定端口。`hosts` 映射到同一个主机名的多个节点、`segments` 映射冲突、与 `foreign_segments` 重叠，都会使 server 启动配置校验失败。
@@ -60,11 +60,13 @@ extensions:
 
 模块用自己的表保存任务、segment 明细和事件历史，使用独立迁移命名空间 `mooncake`。任务阶段：
 
-- `draining`：期望所有已知 segment 被 drain job 覆盖并最终为 `DRAINED`。controller 不会预先调用 `PUT DRAINING`；它只把 `OK` segment 交给 `CreateDrainJob`，由 master 原子地校验并设置状态。若遇到不在本地 job 跟踪中的 `DRAINING` segment，先尝试恢复为 `OK` 再创建 job；若 master 返回 409（另一个活跃 job 占有它），等待其结束而不是抢占或丢失本地 job id。segment 已消失但本地还记着 job id 时，先对账 job：如果 job 已成功，覆盖的 segment 即使已不在列表中也被证明排空；如果 job 失败、丢失或仍在运行，则按 job 结果或等待处理，不会因为“segment 不见了”就直接丢失成功证明。
+- `draining`：期望所有已知 segment 被 drain job 覆盖并最终为 `DRAINED`。controller 不会预先调用 `PUT DRAINING`；它只把 `OK` segment 交给 `CreateDrainJob`，由 master 原子地校验并设置状态。若遇到不在本地 job 跟踪中的 `DRAINING` segment，先尝试恢复为 `OK` 再创建 job；若 master 返回 409（另一个活跃 job 占有它），等待其结束而不是抢占或丢失本地 job id。创建 drain job 时若源或目标在本轮列表之后被占用而返回 409，也保持 `draining`、记录本次冲突并在下一轮重新读取列表后重试，不会把这种状态竞争标为 `failed`。segment 已消失但本地还记着 job id 时，先对账 job：如果 job 已成功，覆盖的 segment 即使已不在列表中也被证明排空；如果 job 失败、丢失或仍在运行，则按 job 结果或等待处理，不会因为“segment 不见了”就直接丢失成功证明。
 - `drained`：每个已知 segment 都已被成功 job 覆盖，或 master 明确报告为 `DRAINED`。删除门禁仍会在放行前用同一套归属规则和新鲜列表复核；新映射的 segment、重新变为 `OK`/`DRAINING` 的 segment 会重新打开 `draining`。
 - `failed`：master 拒绝请求、job 失败/取消、任务超时、或 segment 进入不可排空的状态。必须由管理员重试；不会自动无限重试失败任务。失败原因会一直保留在任务上，后续成功读取 master 不会清空它；只有重试或改变调度意图重新开始一次尝试时才清除。若失败原因是 job 仍活跃且取消失败（真实 master 在有迁移任务时拒绝取消），任务保留 job id，重试不会创建冲突的新 job，并从重试时刻重新计算 `drain_timeout`。恢复途中重新进入 `draining` 时同样重新计时。
 - `restoring`：节点重新可调度后，有活跃 job 时先取消并保留 id；取消被拒绝时留在该阶段、显示错误并继续重试。没有活跃 job 后，把 `DRAINING` 恢复为 `OK`；`DRAINED`、`UNMOUNTING` 等状态不会被直接改回，而是进入 `awaiting_remount`。
 - `awaiting_remount`：真实 master 不允许把 `DRAINED` 改回 `OK`。页面提示重启或重新挂载 `mooncake_client`；controller 不再循环调用 `PUT OK`，只等待该节点 segment 重新报告 `OK`（或以新的 `OK` segment 重新挂载）后才删除任务。期间停止门禁保持关闭。
+
+使用 HTTP 元数据服务时，在真实 Mooncake 0.3.14 上强杀 `mooncake_client` 后立即重启可能报告 `Duplicate rpc_meta key` 并启动失败；改用 `P2PHANDSHAKE` 后可正常启动。controller 不操作客户端进程，重新挂载前请确认客户端的元数据服务配置；任务详情里也给出这一提示。
 
 controller 周期性读取 master 并核对实际状态，因此：
 
@@ -105,7 +107,7 @@ provider 的云主机释放和关机接口在关联 GPUWorks 节点时会先调�
 
 ## 测试
 
-- 常规单元测试使用遵循真实 0.3.14 状态规则的 fake master：只接受 `OK` 源创建 drain job、由 master 自己置 `DRAINING`、成功置 `DRAINED`、失败/取消恢复源 segment、活跃迁移时拒绝取消、非 `OK` segment 的 allocator 容量为 0。`go test ./internal/server/mooncake` 覆盖排空、恢复、超时取消与重试计时、segment 消失后的 job 对账、失败原因保留、`target_segments` 过滤、主机别名归属、未知归属与 `DRAINED` 例外、宕机 force 出口、云主机 master 不可达 force 出口、陈旧库存和错误清理。
+- 常规单元测试使用遵循真实 0.3.14 状态规则的 fake master：只接受 `OK` 源创建 drain job、由 master 自己置 `DRAINING`、成功置 `DRAINED`、失败/取消恢复源 segment、活跃迁移时拒绝取消、非 `OK` segment 的 allocator 容量为 0。`go test ./internal/server/mooncake` 覆盖排空、恢复、超时取消与重试计时、segment 消失后的 job 对账、失败原因保留、`target_segments` 过滤、同一轮多节点排空时排除待排空目标、创建 job 的 409 重试、主机别名归属、未知归属与 `DRAINED` 例外、宕机 force 出口、云主机 master 不可达 force 出口、陈旧库存和错误清理。
 - 可选的真实 contract test 为 `TestRealMooncakeDrainGateAndRemount`，默认跳过。只有设置 `GPUWORKS_REAL_MOONCAKE_URL` 和 `GPUWORKS_REAL_MOONCAKE_REMOUNT_CMD` 后才在隔离的真实 master/client 上运行，覆盖源/目标重叠时的过滤、排空、删除门禁、`awaiting_remount` 和客户端重新挂载后的恢复。它只能连接临时隔离的测试 master，不得指向生产环境。
 
 ## 边界

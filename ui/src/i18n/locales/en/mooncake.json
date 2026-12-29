@@ -118,7 +118,7 @@
     "lastJob": "Last job",
     "lastError": "Last error",
     "awaitingRemountTitle": "Waiting for the Mooncake client to remount",
-    "awaitingRemountWarning": "The master cannot change DRAINED back to OK. Restart or remount mooncake_client; the task finishes when the segment reports OK.",
+    "awaitingRemountWarning": "The master cannot change DRAINED back to OK. Restart or remount mooncake_client; with an HTTP metadata service, use P2PHANDSHAKE to avoid Duplicate rpc_meta key on an immediate restart.",
     "jobMessage": "Master message",
     "segments": "Segments",
     "segmentName": "Segment",

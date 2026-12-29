@@ -36,6 +36,7 @@ func (m *Module) reconcileAll(ctx context.Context) {
 		byUUID[node.UUID] = node
 	}
 	m.cleanupOrphanTasks(nodes, tasks)
+	exclusions := newDrainTargetExclusions(nodes, tasks)
 
 	candidates := map[string]nodeInfo{}
 	for _, task := range tasks {
@@ -59,7 +60,7 @@ func (m *Module) reconcileAll(ctx context.Context) {
 		}
 		node := candidates[uuid]
 		unlock := m.locks.lock(uuid)
-		err := m.reconcileNodeLocked(ctx, node, reads)
+		err := m.reconcileNodeLocked(ctx, node, reads, exclusions)
 		unlock()
 		if err != nil && !errors.Is(err, errTaskDeleted) {
 			m.log.Warn("mooncake reconciliation failed", "node_uuid", uuid, "err", err)
@@ -100,7 +101,7 @@ func (m *Module) cleanupOrphanTasks(nodes []nodeInfo, tasks []task) {
 // advances every maintenance task of that node. Scheduling changes enter this
 // loop without taking this lock; only the background controller and the stop
 // gate serialize here.
-func (m *Module) reconcileNodeLocked(ctx context.Context, node nodeInfo, reads []poolRead) error {
+func (m *Module) reconcileNodeLocked(ctx context.Context, node nodeInfo, reads []poolRead, exclusions *drainTargetExclusions) error {
 	tasks, err := m.repo.tasksForNode(node.UUID)
 	if err != nil {
 		return err
@@ -120,7 +121,7 @@ func (m *Module) reconcileNodeLocked(ctx context.Context, node nodeInfo, reads [
 		if read == nil {
 			continue
 		}
-		err := m.reconcileTaskAgainstRead(ctx, p, node, read, t, now)
+		err := m.reconcileTaskAgainstRead(ctx, p, node, read, t, now, exclusions)
 		if err != nil && !errors.Is(err, errTaskDeleted) {
 			m.log.Warn("mooncake task reconciliation failed", "node_uuid", node.UUID, "pool", p.name, "err", err)
 		}
@@ -213,7 +214,7 @@ func (m *Module) syncDesiredLocked(node nodeInfo, tasks []task, reads []poolRead
 	return tasks, nil
 }
 
-func (m *Module) reconcileTaskAgainstRead(ctx context.Context, p *pool, node nodeInfo, read *poolRead, t *task, now time.Time) error {
+func (m *Module) reconcileTaskAgainstRead(ctx context.Context, p *pool, node nodeInfo, read *poolRead, t *task, now time.Time, exclusions *drainTargetExclusions) error {
 	if t.Phase == phaseFailed {
 		// A failed task keeps its cause until the operator retries or changes
 		// the scheduling intent. A later successful master read must not wipe
@@ -234,7 +235,7 @@ func (m *Module) reconcileTaskAgainstRead(ctx context.Context, p *pool, node nod
 	}
 	switch t.Phase {
 	case phaseDraining:
-		return m.reconcileDraining(ctx, p, node, read, t, now)
+		return m.reconcileDraining(ctx, p, node, read, t, now, exclusions)
 	case phaseDrained:
 		return m.reconcileDrained(node, read, t, now)
 	case phaseRestoring, phaseAwaitingRemount:
@@ -293,7 +294,7 @@ func (m *Module) failTaskWith(t *task, detail string, now time.Time, keepJob boo
 // real master only accepts OK sources and sets DRAINING itself. A DRAINING
 // segment not owned by a tracked job is moved back to OK first; if another
 // job owns it the master's 409 is waited out rather than losing its id.
-func (m *Module) reconcileDraining(ctx context.Context, p *pool, node nodeInfo, read *poolRead, t *task, now time.Time) error {
+func (m *Module) reconcileDraining(ctx context.Context, p *pool, node nodeInfo, read *poolRead, t *task, now time.Time, exclusions *drainTargetExclusions) error {
 	ownership := read.Ownership
 	changed := pruneUnownedSegments(t, node.UUID, ownership)
 	merged, added := mergeSegments(t.Segments, ownedSegmentNames(ownership, node.UUID))
@@ -460,7 +461,7 @@ func (m *Module) reconcileDraining(ctx context.Context, p *pool, node nodeInfo, 
 		names = append(names, seg.Name)
 	}
 	sort.Strings(names)
-	targets, err := drainTargets(p, read, names)
+	targets, err := drainTargets(p, read, names, exclusions)
 	if err != nil {
 		return m.failTask(t, err.Error(), now)
 	}
@@ -468,7 +469,11 @@ func (m *Module) reconcileDraining(ctx context.Context, p *pool, node nodeInfo, 
 		Segments: names, TargetSegments: targets, MaxConcurrency: p.maxConcurrency,
 	})
 	if err != nil {
-		if transient(err) {
+		if transient(err) || isMasterConflict(err) {
+			// A 409 means a source or target changed between this tick's
+			// listing and job creation (for example another drain started).
+			// Read again next pass and retry; keep the task draining so the
+			// operator does not have to retry a state race.
 			return m.recordError(t, err, now)
 		}
 		if t.JobID != "" {
@@ -480,6 +485,7 @@ func (m *Module) reconcileDraining(ctx context.Context, p *pool, node nodeInfo, 
 		return m.failTask(t, "the master created a drain job without a job id", now)
 	}
 	t.JobID = created.JobID
+	exclusions.markNodeDraining(node.UUID)
 	t.LastJobID = created.JobID
 	t.JobState = jobCreated
 	t.JobSucceeded, t.JobFailed, t.JobBlocked, t.JobActive, t.MigratedBytes = 0, 0, 0, 0, 0
