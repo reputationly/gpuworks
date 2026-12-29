@@ -48,12 +48,13 @@ jobs:
           echo "source_sha=${source_sha}" >> "$GITHUB_OUTPUT"
 
   prepare:
+    needs: meta
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ needs.meta.outputs.source_sha }}
           fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
@@ -92,7 +93,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.source_ref }}
+          ref: ${{ needs.meta.outputs.source_sha }}
           fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
@@ -128,6 +129,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.meta.outputs.source_sha }}
       - uses: actions/download-artifact@v5
         with:
           pattern: internal-dist-linux-*
