@@ -59,6 +59,11 @@ export default function RequestDetailDrawer({
                 <Text code copyable={{ text: r.external_request_id }}>{r.external_request_id}</Text>
               </Descriptions.Item>
             )}
+            {r.matched_by && (
+              <Descriptions.Item label={t("requests.drawer.matchedBy")}>
+                {t(`requests.matchedBy.${r.matched_by}`)}
+              </Descriptions.Item>
+            )}
             {deployment !== undefined && (
               <Descriptions.Item label={t("requests.drawer.deployment")}>
                 {deployment.name ? (

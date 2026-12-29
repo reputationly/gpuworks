@@ -224,9 +224,10 @@ Trace context **correlates records for the same call across different systems**.
 |---|---|
 | trace / trace id | A complete trace and its identifier. The upstream gateway, GPUWorks, and engine must use the same trace id to correlate their records in a tracing system |
 | span | An operation within a trace. For example, GPUWorks forwarding a request is one span, and the engine processing it is another. Parent-child relationships indicate which operation calls the next |
-| Request ID / `X-Request-ID` | The identifier GPUWorks assigns to this request, returned in a response header and saved with the trace id in the request record. Use it to find requests within the platform; use the trace id for correlation across systems |
+| Request ID / `X-Request-ID` | The identifier GPUWorks assigns to this request, returned in a response header and saved with the trace id in the request record. Use it to find requests within the platform; use the trace id or the external request ID for correlation across systems |
+| External request ID / `external_request_id` / `X-Oneapi-Request-Id` | The request ID passed by the upstream gateway; currently New API's `X-Oneapi-Request-Id` is recognized, saved in the request record, and matched by request-ID lookup. The 14-digit UTC time (`YYYYMMDDHHMMSS`) at the start of a New API request ID locates the lookup window; when it matches, the record's `matched_by` says whether the native ID, the external ID, or both matched. It does not replace GPUWorks' own request ID |
 
-A client-supplied `X-Request-ID` does not replace the request ID assigned by the server.
+A client-supplied `X-Request-ID` does not replace the request ID assigned by the server. The `X-Oneapi-Request-Id` value (1–128 letters, digits and `._:-`) is also saved as the external request ID; invalid values are ignored.
 
 ### Connect to the Caller's Trace
 
@@ -419,7 +420,7 @@ Streaming SSE and binary responses (such as WAV) are forwarded with their origin
 
 <!-- translation-source-sha256: 91d6198ea9bcfb40d784f10fa77320acb27b0b45bcb8fdb958cf4d46554ea647 ## Trace Context -->
 
-<!-- translation-source-sha256: 2b9c4f0c8955d7d09cb9fc312559725988923ab947e97e8e4f21fbe931ef9cdf ### Trace Identifiers and Request IDs -->
+<!-- translation-source-sha256: b855257757b878fc3308cdda49a87bac2f0880d21623b5e570ee340046d7bf2e ### Trace Identifiers and Request IDs -->
 
 <!-- translation-source-sha256: 19589bf0b20be8387b262c114cb369861640ef81042c8ac4039bd2b51d39dafe ### Connect to the Caller's Trace -->
 

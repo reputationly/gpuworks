@@ -34,7 +34,7 @@ const TRACE = "4bf92f3577b34da6a3ce929d0e0e4736";
 
 function request(over: Partial<MonitorRequest>): MonitorRequest {
   return {
-    id: "r", trace_id: TRACE, deployment_id: 7, received_ms: Date.UTC(2026, 9, 15, 8, 0, 0), phase: "done", age_ms: null,
+    id: "r", trace_id: TRACE, external_request_id: "", deployment_id: 7, received_ms: Date.UTC(2026, 9, 15, 8, 0, 0), phase: "done", age_ms: null,
     instance_uuid: "a1b2c3d4e5f6", api_key_id: 3, api_key_name: "agent", user_id: 1, source: "api", stream: true, body_bytes: 900,
     images: 0, dispatch_ms: 2, first_byte_ms: 20, first_think_ms: null, first_answer_ms: 300, last_chunk_ms: 900, end_ms: 905,
     events: 30, think_events: 0, max_gap_ms: 40, status: 200, outcome: "ok", finish_reason: "stop", prompt_tokens: 800,
@@ -121,6 +121,44 @@ test("anything else is looked up as a request id", async () => {
   assert.ok(await screen.findByText((locale.monitoring.lookup.title as Record<string, string>).request));
 });
 
+test("a New API request id is sent as a request-id lookup and the time-based window is explained", async () => {
+  const id = "202612292333355153306418268d9d6mkzj2nNa";
+  const calls = stubLookup(async () =>
+    answer({
+      window: "request_time",
+      requests: [request({ id: "r1", external_request_id: id, matched_by: "external_request_id" })],
+      deployments: [{ id: 7, name: "qwen", deleted: false }],
+    }),
+  );
+  const user = renderLookup();
+  await user.type(box(), `${id}{Enter}`);
+  await waitFor(() => assert.deepEqual(calls, [{ requestId: id }]));
+  const drawer = await screen.findByRole("dialog");
+  assert.ok(within(drawer).getByText(/around the time the request id carries · 1 found/));
+});
+
+test("request-id lookup results say which field matched when ids collide", async () => {
+  const id = "r123";
+  const calls = stubLookup(async () =>
+    answer({
+      window: "requested",
+      requests: [
+        request({ id, external_request_id: "", matched_by: "request_id" }),
+        request({ id: "r456", external_request_id: id, matched_by: "external_request_id" }),
+      ],
+      deployments: [{ id: 7, name: "qwen", deleted: false }],
+    }),
+  );
+  const user = renderLookup();
+  await user.type(box(), `${id}{Enter}`);
+  await waitFor(() => assert.deepEqual(calls, [{ requestId: id }]));
+  const drawer = await screen.findByRole("dialog");
+  const rows = within(within(drawer).getByRole("list", { name: lk.results })).getAllByRole("listitem");
+  assert.equal(rows.length, 2);
+  assert.ok(within(rows[0]).getByText(i18n.t("requests.matchedBy.request_id", { ns: "monitoring" })));
+  assert.ok(within(rows[1]).getByText(i18n.t("requests.matchedBy.external_request_id", { ns: "monitoring" })));
+});
+
 test("nothing found explains why and widens to the last day", async () => {
   const calls = stubLookup(async (q) => (q.from ? answer({ window: "requested", from_ms: q.from, to_ms: q.to!, requests: [request({ id: "found-later" })], deployments: [{ id: 7, name: "qwen", deleted: false }] }) : answer({})));
   const user = renderLookup();
@@ -164,5 +202,22 @@ for (const lng of ["en", "zh"] as const) {
     assert.ok(within(await screen.findByRole("tooltip")).getByText(t("observationScopeHelp")));
     assert.ok(screen.getByText(t("streamingEvidence")));
     assert.equal(screen.getByRole("link", { name: t("collectEvidence") }).getAttribute("href"), "/settings#diagnostics");
+  });
+}
+
+for (const lng of ["en", "zh"] as const) {
+  test(`${lng}: request details show the external request id when present`, async () => {
+    const local = await createI18n(["monitoring", "common"], lng);
+    const external = "202612292331267002080008268d9d6Sl0RMe82";
+    api.telemetryExport = async () => { throw new Error("not configured"); };
+    render(
+      <MemoryRouter>
+        <I18nextProvider i18n={local.i18n}>
+          <RequestDetailDrawer request={request({ external_request_id: external })} onClose={() => {}} />
+        </I18nextProvider>
+      </MemoryRouter>,
+    );
+    assert.ok(await screen.findByText(local.i18n.t("requests.drawer.externalRequestId", { ns: "monitoring" })));
+    assert.ok(screen.getByText(external));
   });
 }

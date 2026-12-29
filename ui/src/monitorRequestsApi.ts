@@ -23,6 +23,8 @@ export interface MonitorRequest {
   // The upstream gateway's request id (New API sends X-Oneapi-Request-Id);
   // "" when absent, invalid, or for a live request.
   external_request_id: string;
+  // Set only on request-id lookup results: which field matched the query.
+  matched_by?: "request_id" | "external_request_id" | "both";
   deployment_id: number;
   received_ms: number;
   phase: MonitorRequestPhase;
@@ -248,10 +250,11 @@ export interface MonitorLookupDeployment {
 export interface MonitorRequestLookup extends MemberCoverage {
   as_of: number;
   // The window searched (Unix ms) and where it came from: the query's
-  // from/to, the time a gateway-started trace id carries, or the last hour.
+  // from/to, the time a gateway-started trace id carries, the UTC time a
+  // New API request id starts with, or the last hour.
   from_ms: number;
   to_ms: number;
-  window: "requested" | "trace_time" | "default";
+  window: "requested" | "trace_time" | "request_time" | "default";
   requests: MonitorRequest[];
   // The deployments of the requests by served name; a deleted one by the
   // name it left (deleted set), or an empty name when none was kept.

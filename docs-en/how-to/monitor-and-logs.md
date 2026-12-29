@@ -50,14 +50,15 @@ The service page always shows the latency breakdown, health, phase bar, and swim
 
 Choose an entry point based on the information you have:
 
-- **You have a request ID or trace id**: Paste the ID into the search box at the top right of Monitor Center. A trace id is a 32-character hexadecimal value that can list requests in the same trace across deployments.
-  Gateway-generated trace ids directly identify the time. Other IDs are searched within the last 1 hour by default; you can expand this to the last 24 hours.
+- **You have a request ID or trace id**: Paste the ID into the search box at the top right of Monitor Center. A request ID matches both the GPUWorks native request ID and the external request ID in the request record (for example, New API's `X-Oneapi-Request-Id`). A trace id is a 32-character hexadecimal value that can list requests in the same trace across deployments.
+  Gateway-generated trace ids directly identify the time; New API request IDs start with a 14-digit UTC timestamp and are located by that time too (so requests older than 1 hour can still be found); other IDs are searched within the last 1 hour by default, and you can expand this to the last 24 hours.
+  Request-ID results say whether the native request ID, the external request ID, or both matched (`matched_by`), so colliding values can be told apart.
   When a request's deployment has been deleted, it is shown by the name it had when deleted and marked “deleted”.
 - **You do not yet know the specific request**: Open **History** on the service page and search in reverse chronological order. Select a time range, then filter by result (Completed, Hit the length limit, Client left, Connection cut, Error), end-to-end time and TTFT. A TTFT filter keeps only streamed replies that produced a first token.
   Each page contains 50 rows. Use **Previous / Next** to continue searching. The total request count at the bottom is unaffected by filters or list sampling.
 
 Once you find a request, click its row or focus it and press Enter to check the caller, assigned replica, token counts, finish reason, and phase timeline.
-You can copy the request ID and trace id. If a [trace link](export-request-traces.md) is configured, click **Open in the tracing backend**.
+You can copy the request ID, the external request ID (when present), and the trace id. If a [trace link](export-request-traces.md) is configured, click **Open in the tracing backend**.
 
 Both **History** and **In flight** can be filtered by API key and replica. Each row identifies the caller (the API key name, Playground, Batch or Evaluation), the replica number and node. Its colored bar shows the proportion of each phase relative to that request's total duration;
 the row ends with `TTFT · total`, or `TTFT · elapsed` for a request in flight; one still waiting for its first token, or a reply that does not stream, shows only its duration.
@@ -255,7 +256,7 @@ For startup methods without automatic injection, reasons multi-GPU logs may stil
 
 <!-- translation-source-sha256: 68ada8e41a9583db8cf5ca36b92d9ffb38d5181ab01e7a4e9b176f34280050a7 ## 2. View Requests and Request Distributions -->
 
-<!-- translation-source-sha256: f81f06798659b6ddc07e1bd57e002c9a74e829f176d90ea2b1e1753d2e9d43c9 ### Find Completed Requests -->
+<!-- translation-source-sha256: 246ca7902aea586e17340f86fd6a8a62fb798d02c6f0666b6d8718cf505b217b ### Find Completed Requests -->
 
 <!-- translation-source-sha256: a7dfd502d5105ecc8fa8ab432225f733aab5a89aa92c68e293b3c8d42cdf1c53 ### View In-Flight Requests and Stalls -->
 

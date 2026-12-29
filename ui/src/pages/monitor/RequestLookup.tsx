@@ -66,7 +66,7 @@ export default function RequestLookup() {
         onSearch={search}
         placeholder={t("lookup.placeholder")}
         aria-label={t("lookup.label")}
-        style={{ width: 200 }}
+        style={{ width: 320, maxWidth: "100%" }}
       />
       <Drawer open={state != null} onClose={() => setState(null)} title={t(`lookup.title.${kind}`)} width={720}>
         {state && (

@@ -2,6 +2,7 @@ package monitorapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -48,6 +49,75 @@ func TestLookupNamesTheDeploymentsOfATrace(t *testing.T) {
 	}
 	if want := []dto.MonitorLookupDeployment{{ID: 9, Name: ""}, {ID: 7, Name: "qwen"}, {ID: 5, Name: "org/old", Deleted: true}}; !reflect.DeepEqual(out.Deployments, want) {
 		t.Fatalf("deployments = %+v", out.Deployments)
+	}
+}
+
+func TestLookupReturnsTheExternalRequestIDAndItsMatchSource(t *testing.T) {
+	const external = "newapi-ext-1"
+	rec := lookupRecord("native-ext", 7, tracecontext.TraceID{})
+	rec.ExternalRequestID = external
+	src := &fakeRequests{lookups: [][]uxrecord.Request{{rec}}}
+	out, err := requestsService(src).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{RequestID: external, FromMS: 1000, ToMS: 2000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Requests) != 1 || out.Requests[0].ExternalRequestID != external || out.Requests[0].MatchedBy != "external_request_id" {
+		t.Fatalf("lookup = %+v", out.Requests)
+	}
+	raw, err := json.Marshal(out)
+	if err != nil || !strings.Contains(string(raw), `"external_request_id":"newapi-ext-1"`) || !strings.Contains(string(raw), `"matched_by":"external_request_id"`) {
+		t.Fatalf("lookup wire = %s, %v", raw, err)
+	}
+}
+
+// A caller can send an external id equal to a native id. Both records are
+// real matches; each says which field matched so a client can tell them apart.
+func TestLookupMarksNativeAndExternalRequestIDCollisions(t *testing.T) {
+	const id = "r123"
+	native := lookupRecord(id, 7, tracecontext.TraceID{})
+	external := lookupRecord("r456", 7, tracecontext.TraceID{})
+	external.ExternalRequestID = id
+	both := lookupRecord(id, 7, tracecontext.TraceID{})
+	both.ExternalRequestID = id
+	src := &fakeRequests{lookups: [][]uxrecord.Request{{native, external, both}}}
+	out, err := requestsService(src).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{RequestID: id, FromMS: 1000, ToMS: 2000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, len(out.Requests))
+	for i, r := range out.Requests {
+		got[i] = r.MatchedBy
+	}
+	if want := []string{"request_id", "external_request_id", "both"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("matched_by = %v, want %v", got, want)
+	}
+}
+
+// New API request ids start with the UTC time they were minted. An id older
+// than the default hour still locates its window; the default hour remains
+// the fallback when nothing is found around that time.
+func TestLookupUsesTheTimeCarriedByNewAPIRequestIDs(t *testing.T) {
+	at := requestsNow.Add(-3 * time.Hour)
+	id := at.UTC().Format("20060102150405") + "123456789deadbeefAbCdEfGh"
+	rec := lookupRecord("native-old", 7, tracecontext.TraceID{})
+	rec.ExternalRequestID = id
+	src := &fakeRequests{lookups: [][]uxrecord.Request{{rec}}}
+	out, err := requestsService(src).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{RequestID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantFrom, wantTo := at.Add(-lookupBeforeRequestTime).UnixMilli(), at.Add(lookupAfterRequestTime).UnixMilli()
+	if out.Window != lookupWindowRequestTime || out.FromMS != wantFrom || out.ToMS != wantTo || len(src.lookupArgs) != 1 || src.lookupArgs[0].FromMS != wantFrom || src.lookupArgs[0].ToMS != wantTo {
+		t.Fatalf("window = %+v, asked %+v", out, src.lookupArgs)
+	}
+	if len(out.Requests) != 1 || out.Requests[0].ExternalRequestID != id {
+		t.Fatalf("requests = %+v", out.Requests)
+	}
+
+	src = &fakeRequests{lookups: [][]uxrecord.Request{nil, {rec}}}
+	out, err = requestsService(src).LookupRequests(context.Background(), 1, dto.MonitorRequestLookupQuery{RequestID: id})
+	if err != nil || out.Window != lookupWindowDefault || len(src.lookupArgs) != 2 || src.lookupArgs[1].FromMS != requestsNow.Add(-lookupDefaultWindow).UnixMilli() || len(out.Requests) != 1 {
+		t.Fatalf("fallback = %+v %v, asked %+v", out, err, src.lookupArgs)
 	}
 }
 

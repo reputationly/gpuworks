@@ -259,6 +259,11 @@
   },
   "requests": {
     "title": "Requests",
+    "matchedBy": {
+      "request_id": "Native ID",
+      "external_request_id": "External ID",
+      "both": "Both IDs"
+    },
     "help": "Each row is one request through the gateway: who sent it, its size, and its phases as a bar of its own duration. Before the first token the gateway sees one wait; when the engine reports per-request stats (vLLM with --enable-per-request-metrics, TensorFold, Strata) a finished request's wait is split into the engine's queue and prefill. Hover or focus a row for times and speeds.",
     "live": "In flight",
     "history": "History",
@@ -361,6 +366,7 @@
       "requestId": "Request ID",
       "traceId": "Trace ID",
       "externalRequestId": "External request ID",
+      "matchedBy": "Matched by",
       "openTrace": "Open in the tracing backend",
       "noTrace": "None (recorded before trace ids)",
       "deployment": "Deployment",
@@ -440,6 +446,7 @@
     "window": {
       "requested": "Searched {{from}} – {{to}}",
       "trace_time": "Searched {{from}} – {{to}}, around the time the trace id carries",
+      "request_time": "Searched {{from}} – {{to}}, around the time the request id carries",
       "default": "Searched the last hour ({{from}} – {{to}})"
     },
     "found": "{{count}} found",

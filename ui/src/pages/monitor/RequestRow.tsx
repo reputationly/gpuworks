@@ -99,6 +99,7 @@ export default function RequestRow({
   const total = phases.segments.reduce((sum, s) => sum + s.ms, 0);
   const note = outcomeNote(r, t);
   const [sizeTop, sizeBottom] = sizeLines(r, t);
+  const matchLabel = r.matched_by ? t(`requests.matchedBy.${r.matched_by}`) : "";
   // A finished request says when it arrived; one in flight, its phase (its
   // age is the duration at the end of the row).
   const when = r.phase === "done" ? clock(r.received_ms) : t(`requests.phase.${r.phase}`);
@@ -111,7 +112,7 @@ export default function RequestRow({
         className="monitor-request-row"
         tabIndex={0}
         role="listitem"
-        aria-label={`${callerLabel(r, t)} ${sizeTop} ${sizeBottom} ${ttft ? `TTFT ${ttft} · ` : ""}${formatMS(phases.totalMS)}`}
+        aria-label={`${callerLabel(r, t)} ${sizeTop} ${sizeBottom} ${ttft ? `TTFT ${ttft} · ` : ""}${formatMS(phases.totalMS)}${matchLabel ? ` · ${matchLabel}` : ""}`}
         style={onOpen ? { cursor: "pointer" } : undefined}
         onClick={onOpen ? () => onOpen(r) : undefined}
         onKeyDown={
@@ -133,6 +134,11 @@ export default function RequestRow({
             {when}
             {replica && ` · ${replica}`}
           </span>
+          {matchLabel && (
+            <span style={{ fontSize: 10, fontWeight: 600, color: colors.chartPrimary, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+              {matchLabel}
+            </span>
+          )}
         </div>
         <div className="monitor-request-size">
           <span>{sizeTop}</span>

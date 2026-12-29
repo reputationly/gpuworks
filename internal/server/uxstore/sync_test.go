@@ -115,6 +115,45 @@ func TestIncrementalSyncActiveBucketRefreshIdempotencyAndDrop(t *testing.T) {
 	}
 }
 
+// A replica receives a request's external id with the rest of the row; if
+// the replica insert drops it, other control-plane members and pages silently
+// lose the upstream correlation id.
+func TestIncrementalSyncPreservesExternalRequestID(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 12, 30, 7, 30, 0, 0, time.UTC)
+	src, err := Open(filepath.Join(t.TempDir(), "src-ux.db"), Options{Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = src.Close() }()
+	dst, err := OpenReplica(filepath.Join(t.TempDir(), "dst-ux.db"), Options{Now: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dst.Close() }()
+
+	const external = "20261230073000123456789deadbeefAbCdEfGh"
+	src.Observe(uxrecord.Request{ID: "native-1", ExternalRequestID: external, DeploymentID: 5, ReceivedMS: at.UnixMilli(), Status: 200, EndMS: 200, Weight: 1})
+	if err := src.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	cur, err := dst.SyncCursors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, err := src.ExportAfter(ctx, cur, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dst.ApplySyncBatch(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	page, _, err := dst.RequestPage(ctx, RequestQuery{DeploymentID: 5, Limit: 10})
+	if err != nil || len(page) != 1 || page[0].ID != "native-1" || page[0].ExternalRequestID != external {
+		t.Fatalf("replica rows = %+v, %v", page, err)
+	}
+}
+
 func TestApplySyncBatchRejectsInvalidDay(t *testing.T) {
 	ctx := context.Background()
 	dst, err := OpenReplica(filepath.Join(t.TempDir(), "dst-ux.db"), Options{})

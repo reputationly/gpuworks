@@ -259,6 +259,11 @@
   },
   "requests": {
     "title": "请求",
+    "matchedBy": {
+      "request_id": "原生 ID",
+      "external_request_id": "外部 ID",
+      "both": "两者"
+    },
     "help": "每行一个经网关的请求：谁发的、多大、各阶段按它自己的总时长占比画成色条。首个 token 之前网关只看得到一段等待；引擎给出逐请求统计时（vLLM 开启 --enable-per-request-metrics、TensorFold、Strata），已结束请求的等待会拆成引擎内的排队与 Prefill。悬停或聚焦一行查看各段时间与速度。",
     "live": "实时",
     "history": "历史",
@@ -361,6 +366,7 @@
       "requestId": "请求 ID",
       "traceId": "Trace ID",
       "externalRequestId": "外部请求 ID",
+      "matchedBy": "匹配方式",
       "openTrace": "在追踪系统中打开",
       "noTrace": "无（记录早于 trace id）",
       "deployment": "部署",
@@ -440,6 +446,7 @@
     "window": {
       "requested": "在 {{from}} – {{to}} 中查找",
       "trace_time": "按 trace id 自带的时间，在 {{from}} – {{to}} 中查找",
+      "request_time": "按请求 ID 自带的时间，在 {{from}} – {{to}} 中查找",
       "default": "在最近 1 小时（{{from}} – {{to}}）中查找"
     },
     "found": "找到 {{count}} 个",

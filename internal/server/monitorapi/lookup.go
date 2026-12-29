@@ -29,24 +29,31 @@ type LookupQuery struct {
 // costs (ADR 0046).
 const (
 	// lookupDefaultWindow is searched, ending now, when the query names no
-	// window and the trace id carries no plausible time.
+	// window and neither id carries a plausible time.
 	lookupDefaultWindow = time.Hour
 	// A trace id the gateway started carries the millisecond it was minted,
 	// a little after the request arrived (the gateway reads the body to
 	// find the model first): search from a while before to a little after.
 	lookupBeforeTraceTime = 10 * time.Minute
 	lookupAfterTraceTime  = time.Minute
-	// traceTimeHorizon is how far back a trace id's time is believed: past
-	// the request store's retention (7 days) nothing is found anyway, and
-	// an upstream's random id rarely decodes inside it.
+	// A New API request id starts with the UTC time it was minted
+	// (YYYYMMDDHHMMSS). The gateway receives the request a little after
+	// that second, and retries may delay it further: search both sides.
+	lookupBeforeRequestTime = 10 * time.Minute
+	lookupAfterRequestTime  = 10 * time.Minute
+	// traceTimeHorizon is how far back a timestamp carried by a trace or
+	// request id is believed: past the request store's retention (7 days)
+	// nothing is found anyway, and an upstream's random id rarely decodes
+	// inside it.
 	traceTimeHorizon = 8 * 24 * time.Hour
 )
 
 // Window sources (dto.MonitorRequestLookup.Window).
 const (
-	lookupWindowRequested = "requested"
-	lookupWindowTraceTime = "trace_time"
-	lookupWindowDefault   = "default"
+	lookupWindowRequested   = "requested"
+	lookupWindowTraceTime   = "trace_time"
+	lookupWindowRequestTime = "request_time"
+	lookupWindowDefault     = "default"
 )
 
 // LookupRequests serves GET /monitor/requests/lookup. A query it refuses (no
@@ -66,6 +73,7 @@ func (s *Service) LookupRequests(ctx context.Context, tenant uint, q dto.Monitor
 			return dto.MonitorRequestLookup{}, fmt.Errorf("%w: trace_id must be 32 hex digits, not all zero", s.badQuery())
 		}
 	}
+	requestAt, hasRequestTime := requestIDTime(requestID)
 	if q.ToMS-q.FromMS > uxrecord.MaxLookupWindow.Milliseconds() {
 		return dto.MonitorRequestLookup{}, fmt.Errorf("%w: the window is longer than %s", s.badQuery(), uxrecord.MaxLookupWindow)
 	}
@@ -88,6 +96,11 @@ func (s *Service) LookupRequests(ctx context.Context, tenant uint, q dto.Monitor
 		// An upstream's random id that happens to decode to a recent time
 		// is not found there; the default window is searched next.
 		windows = []window{{at.Add(-lookupBeforeTraceTime).UnixMilli(), at.Add(lookupAfterTraceTime).UnixMilli(), lookupWindowTraceTime}, defaultWindow}
+	case hasRequestTime && plausibleRequestTime(requestAt, now):
+		// A request id carrying a New API UTC timestamp can locate a request
+		// older than the default hour; the default hour is still searched
+		// next in case the prefix belongs to some other numbering scheme.
+		windows = []window{{requestAt.Add(-lookupBeforeRequestTime).UnixMilli(), requestAt.Add(lookupAfterRequestTime).UnixMilli(), lookupWindowRequestTime}, defaultWindow}
 	default:
 		windows = []window{defaultWindow}
 	}
@@ -113,7 +126,11 @@ func (s *Service) LookupRequests(ctx context.Context, tenant uint, q dto.Monitor
 	names := src.KeyNames()
 	var ids []uint
 	for _, r := range records {
-		out.Requests = append(out.Requests, recordDTO(r, names))
+		rec := recordDTO(r, names)
+		if requestID != "" {
+			rec.MatchedBy = matchedByID(r, requestID)
+		}
+		out.Requests = append(out.Requests, rec)
 		if !slices.Contains(ids, r.DeploymentID) {
 			ids = append(ids, r.DeploymentID)
 		}
@@ -130,4 +147,47 @@ func (s *Service) LookupRequests(ctx context.Context, tenant uint, q dto.Monitor
 // gateway's: within the horizon and not in the future (beyond clock skew).
 func plausibleTraceTime(at, now time.Time) bool {
 	return !at.Before(now.Add(-traceTimeHorizon)) && !at.After(now.Add(lookupAfterTraceTime))
+}
+
+// requestIDTime extracts the UTC timestamp New API places at the start of
+// its request ids (YYYYMMDDHHMMSS). An id without that prefix, or whose
+// prefix is not a valid time, carries no usable timestamp.
+func requestIDTime(id string) (time.Time, bool) {
+	if len(id) < 14 {
+		return time.Time{}, false
+	}
+	for i := 0; i < 14; i++ {
+		if id[i] < '0' || id[i] > '9' {
+			return time.Time{}, false
+		}
+	}
+	at, err := time.ParseInLocation("20060102150405", id[:14], time.UTC)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+// plausibleRequestTime reports whether a timestamp carried by a New API
+// request id could name a request the gateway retained and received recently.
+func plausibleRequestTime(at, now time.Time) bool {
+	return !at.Before(now.Add(-traceTimeHorizon)) && !at.After(now.Add(lookupAfterRequestTime))
+}
+
+// matchedByID says which request id field(s) matched a request-id lookup:
+// the gateway's own id, the upstream gateway's external id, or both when the
+// caller sent the same value that the gateway minted.
+func matchedByID(r uxrecord.Request, id string) string {
+	native := r.ID == id
+	external := r.ExternalRequestID != "" && r.ExternalRequestID == id
+	switch {
+	case native && external:
+		return "both"
+	case native:
+		return "request_id"
+	case external:
+		return "external_request_id"
+	default:
+		return ""
+	}
 }

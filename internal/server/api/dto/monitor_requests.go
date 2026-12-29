@@ -131,6 +131,12 @@ type MonitorRequest struct {
 	// Empty when none was sent or it was not a valid value; live requests do
 	// not carry it.
 	ExternalRequestID string `json:"external_request_id"`
+
+	// MatchedBy is set on requests found by a request-id lookup: which field
+	// matched the query, "request_id" (GPUWorks' own id) or
+	// "external_request_id" (the upstream gateway's id), or "both" when they
+	// are the same value. Empty on trace lookups and other request views.
+	MatchedBy string `json:"matched_by,omitempty"`
 }
 
 // MonitorRequestPD is a request's PD prefill stage.
@@ -238,7 +244,8 @@ type MonitorRequestLookup struct {
 	FromMS int64 `json:"from_ms"`
 	ToMS   int64 `json:"to_ms"`
 	// Window says where the window came from: "requested" (from and to),
-	// "trace_time" (the time a gateway-started trace id carries) or
+	// "trace_time" (the time a gateway-started trace id carries),
+	// "request_time" (the UTC time a New API request id starts with) or
 	// "default" (the last hour).
 	Window   string           `json:"window"`
 	Requests []MonitorRequest `json:"requests"`
