@@ -52,6 +52,19 @@ base-mirrors.local
 # Private artifacts repository, checked out here (see CLAUDE.md「文档与计划」)
 /artifacts/
 
+# Fork-local internal material: real network/deployment topology, host inventories,
+# internal plans and acceptance records, and local environment overrides.
+# Keep this out of the public fork; never force-add these paths.
+/.fork-internal/
+/deploy-internal/
+/docs-fork/
+/plans/
+*.fork-internal.*
+!*.fork-internal.example
+.env
+.env.*
+!.env.example
+
 # Claude Code user-local overrides; keep them out of shared branches.
 .claude/settings.local.json
 

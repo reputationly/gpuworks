@@ -81,7 +81,7 @@ make demo       # 起 server + agent，验证接入/心跳/重连
 - **自建镜像分层**。新建或升级 GPUWorks 推理镜像（含独立构建的专用镜像）时，每个新增层的下载大小以 1 GB 以内为目标，减少弱网下单层失败的重传量。按组件拆分大批量安装和复制，保留上游基础层。发布前按架构核对镜像清单，超出目标且无法拆分的新增层在 PR 验证记录中说明原因。检查方法见 [Runner 构建约定](build/runner-images/README.md#key-conventions)。
 - **校验不过，改代码或数据，不改校验**：测试、lint、预算、生成器校验或 CI 门禁失败时，修被检查的东西，不放宽检查、不加绕过路径、不把约定改写成能通过的说法（`CLAUDE.md`、README 里的约定同样算）。确需放宽：单独一个提交，写明放宽了什么、为什么、什么条件下收回，并附决策记录；预算另按 `scripts/arch-constraints.md` 写 `- 放宽` 行。评审时把对校验、预算和约定文字的改动当作规则变更单独核对。
 - **目录内规约**：`build/runner-images/`（镜像矩阵的键与能力声明）与 `build/inference-templates/`（模板资产配方）各有自己的 `CLAUDE.md`，改这些目录前先读。
-- 敏感信息（云厂商 key、测试机地址等）放本地 `secrets/`（.gitignore），绝不进仓库。
+- 敏感信息（云厂商 key、测试机地址等）放本地 `secrets/`（.gitignore），绝不进仓库；fork 特定的内部组网、部署与计划信息按下一节的「Fork 与内部信息边界」处理。
 
 ## 文档与计划
 
@@ -98,6 +98,16 @@ make demo       # 起 server + agent，验证接入/心跳/重连
 - `artifacts/.ignore` 列出全部 superseded/dropped 文档，`rg` 默认跳过；需要搜到它们时用 `rg --no-ignore`。
 - `todo.md` 只记真实缺陷、风险与待决策项（T 编号）；计划自带的验收流程不进 todo，未做完的写进该计划的 `outcome`。已解决的 T 项按月归档到 `artifacts/archive/todo-resolved/<YYYY-MM>.md`；已确认但决定暂不修的 T 项迁入根目录 `known-issues.md`，保留原编号与原文并加一行搁置记录，条件变化时迁回 `todo.md`。
 - 代码注释里引用设计依据，指向 `docs/` 或 ADR；docs 还没覆盖到的细节先补进 docs，不指向 `artifacts/`。
+
+## Fork 与内部信息边界
+
+本仓库的公开 fork 只包含产品代码与公共文档；只对内部环境有意义的组网、部署与计划信息不得进入 git 历史（含提交说明、分支名与 PR 描述）。需要记录时写到私有位置，不要脱敏后塞进公开仓库。
+
+- **不入库的内容**：真实节点清单与主机名/IP/端口/SSH 或 BMC 地址；VPC、子网、NAT、安全组、防火墙与负载均衡规则；内部控制面、推理、Mooncake 等服务端点；内部域名与证书；部署拓扑、容量与副本布局；环境特定的启动参数与密钥；迁移/切流/测试/验收计划、内部工单与复盘；供应商、商务与凭据信息。
+- **可以写什么**：与具体环境无关的通用产品设计、接口、配置字段、默认值与占位符。示例统一使用 `example.com`、RFC 5737 文档地址（`192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24`）、`node-1` 等虚构值；测试与 fixture 不得依赖或回显真实内网地址。
+- **放哪里**：密钥、令牌、密码、SSH 私钥与本地环境文件放 `secrets/`；内部计划、证据与在制品放私有 `artifacts` 仓库（若已检出）；其余 fork 专属内部说明放被 `.gitignore` 忽略的 `.fork-internal/`、`docs-fork/`、`deploy-internal/` 或 `plans/`。不要用 `git add -f`、压缩包或生成文件绕过忽略规则。
+- **提交前**：检查 `git status --short` 与 `git diff --cached`，必要时用 `git status --ignored` 确认新增文件落在忽略路径；不要在提交说明或 PR 描述中粘贴真实拓扑、地址或凭据。发现误入时先从历史与远端移除，再轮换已暴露的凭据。
+- 上游已有同类实践：`secrets/`、`base-mirrors.local`、私有 `artifacts/` 与 `.claude/settings.local.json`；其它 fork 也把含真实节点的清单与内部部署目录忽略。保持这条边界，不把 fork 专属内容伪装成公共文档。
 
 ## 测试环境
 
