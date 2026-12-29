@@ -7,6 +7,7 @@ import { DetailList, DetailListItem, DetailListLabel, DetailListValue } from "..
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { formatBytes } from "../../format";
 import { formatTime } from "../../i18n/datetime";
+import { HelpTip } from "../../ui-kit/HelpTip";
 import { Notice } from "../../ui-kit/Notice";
 import { SideDrawer } from "../../ui-kit/SideDrawer";
 import { Spinner } from "../../ui-kit/Spinner";
@@ -45,6 +46,7 @@ export default function TaskDetail({
         {task.phase === "awaiting_remount" && (
           <Notice tone="info" title={t("detail.awaitingRemountTitle")}>
             {t("detail.awaitingRemountWarning")}
+            <HelpTip content={t("detail.awaitingRemountHelp")} />
           </Notice>
         )}
         <DetailList>

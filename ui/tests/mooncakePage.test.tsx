@@ -10,6 +10,7 @@ Object.defineProperty(globalThis, "Document", { value: dom.window.Document, conf
 const closeChannels = trackMessageChannels();
 const { i18n } = await createI18n(["mooncake", "common"]);
 const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const { default: userEvent } = await import("@testing-library/user-event");
 const { MemoryRouter } = await import("react-router-dom");
 const { message } = await import("antd");
 const { mooncakeApi } = await import("../src/api/mooncake.ts");
@@ -181,6 +182,7 @@ test("the node detail card keeps its link and retry action local", async () => {
 
 test("a DRAINED restore waits for the client remount and explains the step", async () => {
   mooncakeApi.status = async () => ({ ...status(), tasks: [awaitingTask] });
+  const user = userEvent.setup();
   renderPage();
   await screen.findByText("Awaiting remount");
   assert.ok(screen.getByText("Awaiting remount"));
@@ -189,7 +191,12 @@ test("a DRAINED restore waits for the client remount and explains the step", asy
   await screen.findByText("Mooncake maintenance");
   assert.ok(await screen.findByText("Waiting for the Mooncake client to remount"));
   assert.ok(screen.getByText(/The master cannot change DRAINED back to OK/));
-  assert.ok(screen.getByText(/use P2PHANDSHAKE/));
+  assert.ok(screen.getByText(/Stop mooncake_client cleanly/));
+  assert.ok(screen.getByText(/wait about 1 minute/));
+  assert.equal(screen.queryByText(/P2PHANDSHAKE/), null);
+  await user.hover(screen.getByRole("button", { name: i18n.t("helpTip.label", { ns: "common" }) }));
+  const tip = await screen.findByRole("tooltip");
+  assert.match(tip.textContent ?? "", /Duplicate rpc_meta key/);
 });
 
 test("the page renders a load failure when the module is not enabled", async () => {

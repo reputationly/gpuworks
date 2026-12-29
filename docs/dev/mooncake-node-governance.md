@@ -34,7 +34,7 @@ extensions:
 - `master_url` 只接受不带凭据、查询参数和 fragment 的 `http`/`https` 地址。Mooncake 0.3.14 的控制接口本身不认证，应只让 GPUWorks server 从受控网络访问 master。
 - `mode` 缺省或为空是 `off`：不注册 API、不挂菜单、不运行控制循环，节点行为与没有模块时一致。`enforce` 至少需要一个池。
 - `reconcile_interval` 为 1 秒到 5 分钟，默认 10 秒。`timeout` 为 500 毫秒到 2 分钟，默认 5 秒。`drain_timeout` 为 1 秒到 24 小时，默认 30 分钟；超时会尝试取消 job 并让维护失败。真实 master 在有迁移任务时会拒绝取消，此时任务保留该 job id 并失败，重试或再次进入恢复会先解决这个 job，不会创建第二个。
-- `max_concurrency` 默认 4，范围 1–64。`target_segments` 可选；每次创建 drain job 时，模块会从当前新鲜列表里只保留**不是本次源 segment、仍然存在且状态为 `OK`** 的目标。目标正在排空、已排空或属于待排空节点时会被过滤掉。同一轮里多个节点同时进入排空时共用这套判断，一个节点刚创建的 job 也会立即把它加入排除集合，后处理的节点不会继续用本轮开始时的旧列表把前一个节点选作目标。如果配置了目标却一个都不可用，任务会失败并说明原因，不会静默改成空列表让 master 任意选择目标。
+- `max_concurrency` 默认 4，范围 1–64。`target_segments` 可选；每次创建 drain job 时，模块会从当前新鲜列表里只保留**不是本次源 segment、仍然存在且状态为 `OK`** 的目标。目标正在排空、已排空或属于待排空节点时会被过滤掉。同一轮里多个节点同时进入排空时共用这套判断，一个节点刚创建的 job 也会立即把它加入排除集合，后处理的节点不会继续用本轮开始时的旧列表把前一个节点选作目标。如果配置了目标却一个都不可用，任务会失败，并在错误里逐个列出不可用目标及其原因（本次源、不存在、状态不是 `OK` 或所属节点正在排空），不会静默改成空列表让 master 任意选择目标。
 - `protected_nodes` 写 GPUWorks 节点 UUID。受保护节点不会自动排空，也不会通过节点卸载门禁。若配置里的节点不存在于 GPUWorks，它不会被操作。此外，当 `master_url` 的主机名与某个 GPUWorks 节点的观测地址、主机名或显示名匹配时，该节点也会自动受保护；master 只以独立主机名或 VIP 暴露时应使用 `protected_nodes` 显式列出宿主节点。
 - `node_segments` 为节点 UUID 声明静态归属，**静态映射优先于地址匹配**。`segments` 精确匹配 segment 名称；`hosts` 匹配 `te_endpoint` 的主机部分、忽略端口（大小写不敏感，IPv6 会去括号）。一个条目至少要有 `segments` 或 `hosts` 之一。未被静态映射的 segment，再按 `te_endpoint` 主机匹配 GPUWorks 节点观测到的全部控制面地址（含反向连接地址）、主机名和显示名；必须**唯一**匹配一个节点才算归属。
 - 客户端不指定端口时，segment 名会带随机端口，重启后精确名称会变化。这时可以配置 `hosts`，或者让 `mooncake_client` 使用固定端口。`hosts` 映射到同一个主机名的多个节点、`segments` 映射冲突、与 `foreign_segments` 重叠，都会使 server 启动配置校验失败。
@@ -66,7 +66,7 @@ extensions:
 - `restoring`：节点重新可调度后，有活跃 job 时先取消并保留 id；取消被拒绝时留在该阶段、显示错误并继续重试。没有活跃 job 后，把 `DRAINING` 恢复为 `OK`；`DRAINED`、`UNMOUNTING` 等状态不会被直接改回，而是进入 `awaiting_remount`。
 - `awaiting_remount`：真实 master 不允许把 `DRAINED` 改回 `OK`。页面提示重启或重新挂载 `mooncake_client`；controller 不再循环调用 `PUT OK`，只等待该节点 segment 重新报告 `OK`（或以新的 `OK` segment 重新挂载）后才删除任务。期间停止门禁保持关闭。
 
-使用 HTTP 元数据服务时，在真实 Mooncake 0.3.14 上强杀 `mooncake_client` 后立即重启可能报告 `Duplicate rpc_meta key` 并启动失败；改用 `P2PHANDSHAKE` 后可正常启动。controller 不操作客户端进程，重新挂载前请确认客户端的元数据服务配置；任务详情里也给出这一提示。
+使用 HTTP 元数据服务时，在真实 Mooncake 0.3.14 上强制终止 `mooncake_client` 后立即重启可能报告 `Duplicate rpc_meta key` 并启动失败。应正常停止并重启客户端；如果已经强制终止，等待约 1 分钟后再启动。不要只把单台节点的元数据服务改为 `P2PHANDSHAKE`：该客户端虽能启动且 segment 显示 `OK`，但向仍使用 HTTP 元数据的节点写数据会失败。controller 不操作客户端进程；任务详情里也会提示正常重启和强制终止后的等待时间。
 
 controller 周期性读取 master 并核对实际状态，因此：
 

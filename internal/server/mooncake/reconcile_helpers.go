@@ -77,21 +77,33 @@ func drainTargets(p *pool, read *poolRead, sources []string, exclusions *drainTa
 		sourceSet[source] = true
 	}
 	usable := make([]string, 0, len(p.targetSegments))
+	unusable := make([]string, 0, len(p.targetSegments))
 	for _, target := range p.targetSegments {
 		if sourceSet[target] {
+			unusable = append(unusable, target+" is also a drain source")
 			continue
 		}
 		resolved, present := read.Ownership.ByName[target]
-		if !present || listingStatusName(resolved.Segment.Status) != segmentOK {
+		if !present {
+			unusable = append(unusable, target+" is not mounted")
+			continue
+		}
+		if status := listingStatusName(resolved.Segment.Status); status != segmentOK {
+			unusable = append(unusable, fmt.Sprintf("%s is %s", target, status))
 			continue
 		}
 		if exclusions.excludes(resolved.NodeUUID) {
+			owner := resolved.NodeName
+			if owner == "" {
+				owner = resolved.NodeUUID
+			}
+			unusable = append(unusable, fmt.Sprintf("%s belongs to node %s, which is draining", target, owner))
 			continue
 		}
 		usable = append(usable, target)
 	}
 	if len(usable) == 0 {
-		return nil, fmt.Errorf("no usable target_segments for this drain: configured targets are the drain sources, absent, or not OK")
+		return nil, fmt.Errorf("no usable target_segments for this drain: %s", strings.Join(unusable, "; "))
 	}
 	return usable, nil
 }

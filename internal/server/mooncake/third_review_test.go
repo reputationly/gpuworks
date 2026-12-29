@@ -71,7 +71,8 @@ func TestDrainFailsClearlyWhenOnlyTargetsBelongToDrainingNodes(t *testing.T) {
 		t.Fatalf("target segment was modified: status = %q, want OK", got)
 	}
 	tsk := taskFor(t, m, nodeA.UUID, "primary")
-	if tsk == nil || tsk.Phase != phaseFailed || !strings.Contains(tsk.LastError, "no usable target_segments") {
+	if tsk == nil || tsk.Phase != phaseFailed || !strings.Contains(tsk.LastError, "no usable target_segments") ||
+		!strings.Contains(tsk.LastError, "seg-b belongs to node node-b, which is draining") {
 		t.Fatalf("task = %+v, want a clear unusable-target failure", tsk)
 	}
 }
