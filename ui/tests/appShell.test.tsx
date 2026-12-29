@@ -519,7 +519,7 @@ test("the menu shows what the manifest lets each viewer use, and the console ope
     // page only while a tenant can be created or one besides the default
     // exists, and says so with tenants_available.
     { name: "an administrator not offered the tenants page", role: "admin", tenant: 1, actions: adminActions, entries: everyEntry.filter((key) => key !== "/tenants"), opens: "/dashboard" },
-    { name: "a member", role: "user", tenant: 1, actions: memberActions, entries: everyEntry.filter((key) => key !== "/tenants" && key !== "/accounts"), opens: "/dashboard" },
+    { name: "a member", role: "user", tenant: 1, actions: memberActions, entries: everyEntry.filter((key) => key !== "/tenants" && key !== "/accounts" && key !== "/mooncake"), opens: "/dashboard" },
     { name: "an administrator of another tenant", role: "admin", tenant: 2, actions: tenantAdminActions,
       entries: ["/models", "/inference-templates", "/images", "/deployments", "/batches", "/evaluations", "/apikeys", "/accounts"], opens: "/models" },
   ]) {

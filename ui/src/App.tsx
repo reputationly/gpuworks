@@ -44,6 +44,7 @@ import "./pages/dashboard.css";
 // Shared by the deploy page and the PD scale dialog of a deployment detail,
 // which can open before the lazily loaded deploy page.
 import "./pages/deploy/deployNodeCard.css";
+import "./pages/mooncake/mooncake.css";
 import "./pages/scheduling/scheduling.css";
 import "./pages/batches/batches.css";
 import "./pages/settings/settingsLayout.css";
@@ -53,6 +54,7 @@ import "./pages/playground/playground.css";
 // Each page is its own chunk: the shell paints and the first page asks for
 // its data without downloading and parsing every other page with it.
 const NodesPage = lazyPage(() => import("./pages/NodesPage"));
+const MooncakePage = lazyPage(() => import("./pages/mooncake/MooncakePage"));
 const DashboardPage = lazyPage(() => import("./pages/DashboardPage"));
 const MonitorPage = lazyPage(() => import("./pages/monitor/MonitorPage"));
 const ServiceMonitorPage = lazyPage(() => import("./pages/monitor/ServiceMonitorPage"));
@@ -191,6 +193,7 @@ function AuthenticatedShell({ onLogout }: { onLogout: () => Promise<void> }) {
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/monitor" element={<MonitorPage />} />
               <Route path="/nodes" element={<NodesPage />} />
+              <Route path="/mooncake" element={<MooncakePage />} />
               <Route path="/gpus" element={<GPUPage />} />
               <Route path="/providers" element={<CloudProvidersPage />} />
               <Route path="/models" element={<ModelsPage />} />

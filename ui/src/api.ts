@@ -41,6 +41,7 @@ export * from "./api/instances";
 export * from "./api/deployments";
 export * from "./api/dgpus";
 export * from "./api/dashboard";
+export * from "./api/mooncake";
 export * from "./api/kube";
 export * from "./api/providers";
 export * from "./api/apikeys";

@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { afterEach, test } from "node:test";
+import React from "react";
+import { I18nextProvider } from "react-i18next";
+import { createI18n, dom } from "./helpers/dom.ts";
+import { trackMessageChannels } from "./helpers/trackedMessageChannels.ts";
+import type { MooncakeStatus, MooncakeTask } from "../src/api/mooncake.ts";
+
+Object.defineProperty(globalThis, "Document", { value: dom.window.Document, configurable: true });
+const closeChannels = trackMessageChannels();
+const { i18n } = await createI18n(["mooncake", "common"]);
+const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
+const { MemoryRouter } = await import("react-router-dom");
+const { message } = await import("antd");
+const { mooncakeApi } = await import("../src/api/mooncake.ts");
+const { default: MooncakePage } = await import("../src/pages/mooncake/MooncakePage.tsx");
+const { default: NodeMooncakeCard } = await import("../src/pages/nodes/NodeMooncakeCard.tsx");
+
+const baseTask = (overrides: Partial<MooncakeTask> = {}): MooncakeTask => ({
+  node_uuid: "node-a",
+  node_name: "node-a",
+  pool: "primary",
+  phase: "failed",
+  job_id: "",
+  last_job_id: "job-000001",
+  job_state: "FAILED",
+  job_succeeded: 1,
+  job_failed: 1,
+  job_blocked: 0,
+  job_active: 0,
+  migrated_bytes: 1024,
+  job_message: "not enough target capacity",
+  last_error: "not enough target capacity",
+  actor: "admin",
+  created_at: "2026-12-29T01:00:00Z",
+  updated_at: "2026-12-29T01:02:00Z",
+  segments: [
+    { name: "seg-a", drained: false, observed_status: "DRAINING", job_id: "job-000001", capacity_bytes: 4294967296, used_bytes: 1073741824 },
+  ],
+  ...overrides,
+});
+
+const failedTask = baseTask();
+const drainedTask = baseTask({
+  node_uuid: "node-b", node_name: "node-b", phase: "drained", job_state: "SUCCEEDED",
+  job_succeeded: 2, job_failed: 0, last_error: "", job_message: "",
+  segments: [{ name: "seg-b", drained: true, observed_status: "DRAINING", job_id: "job-000002", capacity_bytes: 4294967296, used_bytes: 0 }],
+});
+
+const status = (): MooncakeStatus => ({
+  mode: "enforce",
+  pools: [{ name: "primary", protected_nodes: [], checked: true, reachable: true, last_checked_at: "2026-12-29T01:03:00Z", last_ok_at: "2026-12-29T01:03:00Z" }],
+  tasks: [failedTask, drainedTask],
+});
+
+const original = { ...mooncakeApi };
+
+afterEach(() => {
+  cleanup();
+  message.destroy();
+  Object.assign(mooncakeApi, original);
+});
+
+function renderPage() {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <MemoryRouter initialEntries={["/mooncake"]}>
+        <MooncakePage />
+      </MemoryRouter>
+    </I18nextProvider>,
+  );
+}
+
+test("the Mooncake page shows pool health, maintenance tasks and a task history, and retries a failed drain", async () => {
+  let retried = 0;
+  let statusCalls = 0;
+  mooncakeApi.status = async () => {
+    statusCalls++;
+    return status();
+  };
+  mooncakeApi.events = async () => ({
+    events: [{
+      id: 1, node_uuid: "node-a", pool: "primary", action: "drain_failed", phase: "failed",
+      job_id: "job-000001", actor: "admin", detail: "not enough target capacity", created_at: "2026-12-29T01:02:00Z",
+    }],
+  });
+  mooncakeApi.retry = async (node) => {
+    retried++;
+    assert.equal(node, "node-a");
+    return { retried: 1, tasks: [{ ...failedTask, phase: "draining" }] };
+  };
+  renderPage();
+
+  await screen.findByText("Reachable");
+  assert.ok(screen.getByText("Reachable"));
+  assert.ok(screen.getAllByText("primary").length >= 1);
+  assert.ok(screen.getAllByText("Failed").length >= 1);
+  assert.ok(screen.getAllByText("Drained").length >= 1);
+  assert.ok(screen.getAllByRole("button", { name: "Retry drain" }).length === 1);
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry drain" }));
+  await waitFor(() => assert.equal(retried, 1));
+  await waitFor(() => assert.ok(statusCalls >= 2));
+
+  fireEvent.click(screen.getAllByRole("button", { name: "Details" })[0]);
+  await screen.findByText("Mooncake maintenance");
+  assert.ok(screen.getAllByText("seg-a").length >= 1);
+  assert.ok(await screen.findByText("Drain failed"));
+  assert.ok(screen.getAllByText("not enough target capacity").length >= 1);
+});
+
+test("the node detail card keeps its link and retry action local", async () => {
+  let retried = 0;
+  mooncakeApi.status = async (node) => {
+    assert.equal(node, "node-a");
+    return { ...status(), tasks: [failedTask] };
+  };
+  mooncakeApi.retry = async () => {
+    retried++;
+    return { retried: 1, tasks: [{ ...failedTask, phase: "draining" }] };
+  };
+  render(
+    <I18nextProvider i18n={i18n}>
+      <MemoryRouter initialEntries={["/nodes"]}>
+        <NodeMooncakeCard nodeUUID="node-a" />
+      </MemoryRouter>
+    </I18nextProvider>,
+  );
+  await screen.findByText("primary");
+  const link = screen.getByRole("link", { name: "Open Mooncake" });
+  assert.equal(link.getAttribute("href"), "/mooncake?node=node-a");
+  fireEvent.click(screen.getByRole("button", { name: "Retry drain" }));
+  await waitFor(() => assert.equal(retried, 1));
+});
+
+test("the page renders a load failure when the module is not enabled", async () => {
+  mooncakeApi.status = async () => {
+    throw new Error("Mooncake governance is not enabled");
+  };
+  renderPage();
+  assert.ok(await screen.findByText(/Could not load Mooncake state/));
+});
+
+// Ensure the helper close runs even if the process exits through a failed assertion.
+process.on("exit", () => closeChannels());

@@ -1501,7 +1501,13 @@
     "TERMINAL_INPUT_FAILED": "The shell on the node stopped taking input, so the terminal session ended. Reconnecting opens a new shell.",
     "LIMIT_EXCEEDED": "This passes the tenant's limit of {{limit}} {{dimension}}: {{used}} held, {{asked}} more asked.",
     "COUNT_LIMITS_NOT_READ": "The usage the limits are judged on is still being counted. Try again in a moment.",
-    "HOST_READ_CALLER_REQUIRED": "The read {{read}} is bounded by the caller of the request it serves, and this call carries none."
+    "HOST_READ_CALLER_REQUIRED": "The read {{read}} is bounded by the caller of the request it serves, and this call carries none.",
+    "MOONCAKE_NODE_PROTECTED": "This node is protected in the Mooncake configuration. It cannot be uninstalled while Mooncake governance is enforced.",
+    "MOONCAKE_DRAIN_REQUIRED": "This node still has Mooncake segments or an unfinished Mooncake recovery. Set its scheduling to draining and wait for Mooncake to finish draining before uninstalling it.",
+    "MOONCAKE_DRAIN_PENDING": "Mooncake is still draining segments on this node. Wait for the drain job to succeed and retry.",
+    "MOONCAKE_DRAIN_FAILED": "Mooncake drain failed on this node: {{error}}. Fix the cause and retry from the Mooncake page.",
+    "MOONCAKE_MASTER_UNAVAILABLE": "The Mooncake master could not be verified, so the node was retained: {{error}}",
+    "MOONCAKE_NO_FAILED_TASK": "This node has no failed Mooncake drain to retry."
   },
   "apiErrorDetail": "{{category}}: {{detail}}",
   "checkStatus": {

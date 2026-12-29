@@ -37,11 +37,16 @@ func (a *apiHandlers) deleteNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deleter := deployment.NewNodeDeleter(a.d.Store, a.agentUninstall(), a.d.NodeSync)
-	err := deleter.Delete(r.Context(), chi.URLParam(r, "uuid"), deployment.NodeDeletion{Force: force, WithIdle: withIdle, By: requestDeleter(r), Audit: a.audit(r)})
+	uuid := chi.URLParam(r, "uuid")
+	actor := a.operatorName(r)
+	err := deleter.Delete(r.Context(), uuid, deployment.NodeDeletion{
+		Force: force, WithIdle: withIdle, By: requestDeleter(r), Audit: a.audit(r), StopGates: a.nodeStopGates(),
+	})
 	if err != nil {
 		writeUseCaseErr(w, err)
 		return
 	}
+	a.notifyNodeDeleted(r.Context(), uuid, actor)
 	writeJSON(w, http.StatusOK, nodeDeleteResponse{Status: "deleted", AgentUninstalled: !force})
 }
 

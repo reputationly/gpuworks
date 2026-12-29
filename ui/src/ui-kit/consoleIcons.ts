@@ -14,6 +14,7 @@ import Gpu from "@hugeicons/core-free-icons/GpuIcon";
 import Key01 from "@hugeicons/core-free-icons/Key01Icon";
 import Layers01 from "@hugeicons/core-free-icons/Layers01Icon";
 import Logout03 from "@hugeicons/core-free-icons/Logout03Icon";
+import Moon01 from "@hugeicons/core-free-icons/Moon01Icon";
 import Note01 from "@hugeicons/core-free-icons/Note01Icon";
 import Notification01 from "@hugeicons/core-free-icons/Notification01Icon";
 import Blueprint from "@hugeicons/core-free-icons/BlueprintIcon";
@@ -68,6 +69,7 @@ export const ConsoleIcon = {
   logs: createHugeIcon(Note01),
   deployments: createHugeIcon(Rocket01),
   batches: createHugeIcon(Layers01),
+  mooncake: createHugeIcon(Moon01),
   playground: createHugeIcon(TestTube01),
   evaluations: createHugeIcon(ChartLineData01),
   models: createHugeIcon(Cube),

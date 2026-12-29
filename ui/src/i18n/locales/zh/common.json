@@ -1501,7 +1501,13 @@
     "TERMINAL_INPUT_FAILED": "节点上的 Shell 不再接收输入，终端会话已结束。重新连接会打开新的 Shell。",
     "LIMIT_EXCEEDED": "超出租户上限：{{dimension}}最多 {{limit}}，已占用 {{used}}，本次还需 {{asked}}。",
     "COUNT_LIMITS_NOT_READ": "正在统计判断上限所用的用量，请稍后重试。",
-    "HOST_READ_CALLER_REQUIRED": "读取 {{read}} 以所服务请求的调用者为界，这次调用不带调用者。"
+    "HOST_READ_CALLER_REQUIRED": "读取 {{read}} 以所服务请求的调用者为界，这次调用不带调用者。",
+    "MOONCAKE_NODE_PROTECTED": "该节点受 Mooncake 配置保护，在启用 Mooncake 治理期间不能卸载。",
+    "MOONCAKE_DRAIN_REQUIRED": "该节点仍有 Mooncake segment 或尚未完成恢复。请先将节点调度设为 draining，等 Mooncake 完成排空后再卸载。",
+    "MOONCAKE_DRAIN_PENDING": "Mooncake 仍在排空该节点上的 segment。请等待排空任务成功后重试。",
+    "MOONCAKE_DRAIN_FAILED": "该节点的 Mooncake 排空失败：{{error}}。请修复原因后在 Mooncake 页面重试。",
+    "MOONCAKE_MASTER_UNAVAILABLE": "无法向 Mooncake master 核实该节点状态，节点已保留：{{error}}",
+    "MOONCAKE_NO_FAILED_TASK": "该节点没有可重试的失败 Mooncake 排空任务。"
   },
   "apiErrorDetail": "{{category}}：{{detail}}",
   "checkStatus": {

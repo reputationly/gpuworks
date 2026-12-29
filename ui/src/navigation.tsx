@@ -11,6 +11,8 @@ export interface NavItem {
   also?: string[];
   /** Set on an extension's entry whose feature the server reports locked: it opens the locked page. */
   locked?: boolean;
+  /** Admin-only entry: hidden from other viewers and refused by the core route guard. */
+  admin?: boolean;
   /**
    * The core action the page exists for: the menu shows the entry only once
    * the console manifest lists it, and not while it is unanswered or could
@@ -93,11 +95,13 @@ export const navGroups: NavGroup[] = [
     { key: "/tenants", icon: icon(ConsoleIcon.tenants), labelKey: "tenants:menu", action: "tenants.manage", offer: "tenants" },
     // Tenant and platform administrators manage accounts (ADR 0136 decision 1).
     { key: "/accounts", icon: icon(ConsoleIcon.account), labelKey: "accounts:menu", action: "users.read" },
+    { key: "/mooncake", icon: icon(ConsoleIcon.mooncake), labelKey: "mooncake:nav", reads: ["nodes.read"], admin: true },
   ] },
 ];
 
 /** isNavItemAllowed checks the actions a core entry needs against the console manifest. */
-export function isNavItemAllowed(item: NavItem, manifest: ManifestActions): boolean {
+export function isNavItemAllowed(item: NavItem, manifest: ManifestActions, isAdmin = false): boolean {
+  if (item.admin && !isAdmin) return false;
   if (item.action && (manifest.state !== "answered" || !manifest.actions.has(item.action))) return false;
   if (item.offer && (manifest.state !== "answered" || !manifest.offers?.has(item.offer))) return false;
   if (!item.reads) return true;
@@ -113,8 +117,8 @@ export function isNavItemAllowed(item: NavItem, manifest: ManifestActions): bool
  * are merged. Nothing is judged here: the server computes the actions and
  * the offers, and the menu only leaves out what they do not list.
  */
-export function navGroupsFor(groups: readonly NavGroup[], manifest: ManifestActions): NavGroup[] {
-  return groups.map((group) => ({ ...group, items: group.items.filter((item) => isNavItemAllowed(item, manifest)) }));
+export function navGroupsFor(groups: readonly NavGroup[], manifest: ManifestActions, isAdmin = false): NavGroup[] {
+  return groups.map((group) => ({ ...group, items: group.items.filter((item) => isNavItemAllowed(item, manifest, isAdmin)) }));
 }
 
 /** nonEmptyNavGroups drops the groups the menu has no entry for. */

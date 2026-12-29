@@ -83,7 +83,7 @@ export function useConsoleNavGroups(): readonly NavGroup[] {
   const availabilityOf = useFeatureResolver(needsManifest(extensions));
   const isAdmin = useViewerIsAdmin();
   const { manifest } = useConsoleActions();
-  return useMemo(() => nonEmptyNavGroups(mergeNavGroups(navGroupsFor(navGroups, manifest), extensions, availabilityOf, isAdmin)), [extensions, availabilityOf, isAdmin, manifest]);
+  return useMemo(() => nonEmptyNavGroups(mergeNavGroups(navGroupsFor(navGroups, manifest, isAdmin), extensions, availabilityOf, isAdmin)), [extensions, availabilityOf, isAdmin, manifest]);
 }
 
 /** useAccountMenuItems is the extensions' entries of the account menu, as the viewer may see them. */

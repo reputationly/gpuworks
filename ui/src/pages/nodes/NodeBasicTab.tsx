@@ -21,6 +21,7 @@ import { runtimeLabel } from "../../nodeDisplay";
 import DetailSection from "../../components/detail/DetailSection";
 import NodeDiskUsage from "./NodeDiskUsage";
 import NodeConnectionDiagnostics from "../../components/NodeConnectionDiagnostics";
+import NodeMooncakeCard from "./NodeMooncakeCard";
 
 // NodeBasicTab is the node detail's overview tab: the node itself, its
 // container runtime, its storage and how it is reached.
@@ -107,6 +108,8 @@ export default function NodeBasicTab({
           </Descriptions.Item>
         </Descriptions>
       </DetailSection>
+
+      <NodeMooncakeCard nodeUUID={node.uuid} />
 
       <DetailSection title={t("detail.section.runtime")}>
         <Descriptions bordered size="small" column={1}>

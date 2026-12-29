@@ -456,6 +456,10 @@ store 的实体，所以 `plane` 也导入 store：包级导入数 24→26，而
 
 - 放宽 `store_concrete_importers` 26→27（GWKS-473）：评测准入与 server 发压执行移进新包 `benchexec`（ADR 0124 决策 6），它读写评测运行、部署、实例与节点的 store 行；回落条件：评测运行的行类型与任期写接口移出 store（与转发面拆分第 2 步同类），`benchexec` 只经自己声明的窄接口读写后，降回 26
 
+2026-12-29：Mooncake 节点治理模块（fork 内建，`internal/server/mooncake`）。它是 `app.Module` 扩展：注册自己的迁移命名空间和表，经 `store.ExtensionTables` 持久化维护任务，并用 `store.Node` 的生命周期事实实现停止门禁；这是新模块对 store 的一条直接依赖。
+
+- 放宽 `store_concrete_importers` 15→16（GWKS-1222）：Mooncake 节点治理模块注册独立扩展迁移并读写自己的 `ee_mooncake_*` 表，因此直接导入 store；回落条件：把模块的迁移与表访问收窄为扩展宿主提供的接口、并把节点门禁事实改为不含 store 行类型的视图后，降回 15
+
 2026-12-22：22→15。`inferenceapi`、`partitioncap` 改收自己声明的取值接口与值类型（两条叶子包豁免随之删除）；`proxy/plane` 有了自己的行类型，
 `proxy` 与它都不再导入 store；`agentupgrade`、`schedactivity` 经各自模型包（`upgrademodel`、`activitymodel`）声明的接口读写，
 由 `(*store.Store).AgentUpgradeRepo()`、`SchedActivityRepo()` 实现；`provider/zstack/cloud` 经 `CloudDriverRepo()`。

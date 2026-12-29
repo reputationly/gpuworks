@@ -24,7 +24,7 @@ test("the overview sits above the groups, which run from monitoring through reso
   // Kubernetes clusters are listed with the external platforms: no entry of their own.
   assert.deepEqual(keysIn("navigation.groups.compute"), ["/providers", "/nodes", "/gpus", "/storage", "/networks"]);
   assert.deepEqual(keysIn("navigation.groups.observability"), ["/monitor", "/scheduling", "/analytics"]);
-  assert.deepEqual(keysIn("navigation.groups.admin"), ["/apikeys", "/logs", "/settings", "/tenants", "/accounts"]);
+  assert.deepEqual(keysIn("navigation.groups.admin"), ["/apikeys", "/logs", "/settings", "/tenants", "/accounts", "/mooncake"]);
 });
 
 // The group leads the menu, so it is capped: further views become tabs.
@@ -48,6 +48,15 @@ test("the tenants offer gates the menu and landing page alongside its manage act
   assert.equal(withoutOffer.flatMap((group) => group.items).some((item) => item.key === "/tenants"), false);
   assert.equal(isNavItemAllowed(tenants, offered), true);
   assert.equal(navGroupsFor(navGroups, offered).flatMap((group) => group.items).some((item) => item.key === "/tenants"), true);
+});
+
+test("the Mooncake entry is administrator only", () => {
+  const mooncake = navGroups.flatMap((group) => group.items).find((item) => item.key === "/mooncake");
+  assert.ok(mooncake);
+  const manifest = { state: "answered" as const, actions: new Set(["nodes.read"]) };
+  assert.equal(isNavItemAllowed(mooncake, manifest), false);
+  assert.equal(isNavItemAllowed(mooncake, manifest, true), true);
+  assert.equal(navGroupsFor(navGroups, manifest, true).flatMap((group) => group.items).some((item) => item.key === "/mooncake"), true);
 });
 
 // Folded, only the icons show, so two entries must never share one.

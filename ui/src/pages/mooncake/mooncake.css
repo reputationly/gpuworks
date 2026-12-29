@@ -1,0 +1,72 @@
+.mooncake-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mooncake-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 0;
+}
+
+.mooncake-muted {
+  color: var(--fg-muted, #8c8c8c);
+  font-size: 12px;
+}
+
+.mooncake-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.mooncake-error-cell {
+  display: inline-block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  color: var(--fg-danger, #cf1322);
+}
+
+.mooncake-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 180px;
+}
+
+.mooncake-job-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mooncake-progress-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 220px;
+}
+
+.mooncake-progress-bar {
+  width: 82px;
+  min-width: 82px;
+  flex: none;
+}
+
+.mooncake-progress-text {
+  color: var(--fg-subtle, #8c8c8c);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.mooncake-section-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg-default);
+}

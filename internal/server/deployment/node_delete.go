@@ -56,6 +56,10 @@ type NodeDeletion struct {
 	// Audit, when its Action is set, records the node deletion event in the
 	// same transaction as removing the node.
 	Audit store.Audit
+	// StopGates are extensions that must approve stopping the node before
+	// its agent is uninstalled or its record is removed. They run for force
+	// removal too: force skips the SSH uninstall, not these approvals.
+	StopGates []NodeStopGate
 }
 
 // Delete uninstalls the agent of node uuid, unless how says not to, and
@@ -93,6 +97,14 @@ func (d *NodeDeleter) Delete(ctx context.Context, uuid string, how NodeDeletion)
 	if uninstall {
 		if err := d.previewAllows(node, how); err != nil {
 			return err
+		}
+	}
+	for _, gate := range how.StopGates {
+		if gate == nil {
+			continue
+		}
+		if err := gate.AllowNodeStop(ctx, node, how.Audit.ActorName); err != nil {
+			return conflict(err)
 		}
 	}
 	// Keep the agent available to finish an unresolved deletion. Hold the

@@ -62,6 +62,7 @@ func (a *apiHandlers) setNodeScheduling(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	a.notifyNodeScheduling(r.Context(), node, a.operatorName(r))
 	writeJSON(w, http.StatusOK, a.nodeView(node))
 }
 

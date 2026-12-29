@@ -49,6 +49,12 @@ const (
 	ErrorNodeDeleteSSHRequired                  = messages.ErrorNodeDeleteSSHRequired
 	ErrorNodeUninstallUnconfirmed               = messages.ErrorNodeUninstallUnconfirmed
 	ErrorNodeDeleteCleanupFailed                = messages.ErrorNodeDeleteCleanupFailed
+	ErrorMooncakeNodeProtected                  = messages.ErrorMooncakeNodeProtected
+	ErrorMooncakeDrainRequired                  = messages.ErrorMooncakeDrainRequired
+	ErrorMooncakeDrainPending                   = messages.ErrorMooncakeDrainPending
+	ErrorMooncakeDrainFailed                    = messages.ErrorMooncakeDrainFailed
+	ErrorMooncakeMasterUnavailable              = messages.ErrorMooncakeMasterUnavailable
+	ErrorMooncakeNoFailedTask                   = messages.ErrorMooncakeNoFailedTask
 	ErrorAuthNotConfigured                      = "AUTH_NOT_CONFIGURED"
 	ErrorInvalidCredentials                     = "INVALID_CREDENTIALS"
 	ErrorLoginThrottled                         = "LOGIN_THROTTLED"

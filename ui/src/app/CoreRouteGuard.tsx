@@ -2,7 +2,7 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Button } from "../components/ui/button";
 import { manifestGrants, useConsoleActions } from "../extensions/featureAccess";
-import { useConsoleNavGroups } from "../extensions/shell";
+import { useConsoleNavGroups, useViewerIsAdmin } from "../extensions/shell";
 import { isNavItemAllowed, navGroups, navItemForPath } from "../navigation";
 import NotFoundPage from "../pages/NotFoundPage";
 import { Result } from "../ui-kit/Result";
@@ -15,6 +15,7 @@ export default function CoreRouteGuard({ action }: { action?: string }) {
   const { pathname } = useLocation();
   const { manifest } = useConsoleActions();
   const { t } = useTranslation("common");
+  const isAdmin = useViewerIsAdmin();
 
   // Community pages also wait for the first action list. Mounting during
   // that read would let a page issue requests before we know it is allowed.
@@ -31,7 +32,7 @@ export default function CoreRouteGuard({ action }: { action?: string }) {
   if (manifest.state === "answered" && match.item.offer && !isNavItemAllowed(match.item, manifest)) return <NotFoundPage />;
   // Read and action pages the server does not offer through their ordinary
   // action rules keep the localized access-denied response.
-  if (manifest.state === "answered" && !isNavItemAllowed(match.item, manifest)) return <AccessDenied />;
+  if (manifest.state === "answered" && !isNavItemAllowed(match.item, manifest, isAdmin)) return <AccessDenied />;
   return <Outlet />;
 }
 

@@ -20,7 +20,13 @@ package main
 import (
 	"os"
 
+	"gpuworks.ai/gpuworks/internal/server/app"
 	"gpuworks.ai/gpuworks/internal/server/cli"
+	"gpuworks.ai/gpuworks/internal/server/mooncake"
 )
 
-func main() { os.Exit(cli.Main(os.Args[1:], cli.Options{})) }
+func main() {
+	os.Exit(cli.Main(os.Args[1:], cli.Options{
+		Extensions: app.Extensions{Modules: []app.Module{mooncake.New()}},
+	}))
+}
