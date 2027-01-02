@@ -328,13 +328,14 @@ func New(st plane.Source, networks Networks, hub Tunneler, log *slog.Logger, max
 			}
 			// A 101 upgrade hands the raw connection to handleUpgradeResponse,
 			// which type-asserts the body to io.ReadWriteCloser. Never wrap it,
-			// or WebSocket/h2c upgrades break. There is no later hook for an
-			// upgraded connection's true close, so finish (and the accounting
-			// dispatch it closes out) fires now, at handshake time: duration and
-			// in-flight for an upgraded request only ever cover the handshake,
-			// never the live session.
+			// or WebSocket/h2c upgrades break. There is no body hook for the
+			// connection's close, so the observation is not finished here:
+			// serveTarget finishes it when ServeHTTP returns at the session's
+			// end, keeping the session in flight for its whole life. The
+			// lease is marked as an upgraded session's, for the drain.
 			if resp.StatusCode == http.StatusSwitchingProtocols {
-				ob.finish(nil)
+				ob.declaredLen = -1
+				markUpgradedLease(resp.Request.Context(), p.balancer)
 				return nil
 			}
 			ob.firstByte = time.Now()

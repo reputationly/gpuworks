@@ -87,7 +87,8 @@ func EffectiveContract(explicit *Contract, input DefaultsInput) (Contract, error
 
 // CheckOperation selects the operation for a deployment's health check.
 // Prefer rerank over chat because a reranker's chat template can require
-// both a query and a document. Without chat, keep the usual priority.
+// both a query and a document. Without chat, keep the usual priority;
+// realtime is the last choice, after every operation with a body.
 func (c Contract) CheckOperation() (Operation, bool) {
 	if chat, ok := c.operation(OperationChat); ok {
 		if rerank, ok := c.operation(OperationRerank); ok {
@@ -95,7 +96,7 @@ func (c Contract) CheckOperation() (Operation, bool) {
 		}
 		return chat, true
 	}
-	for _, want := range []string{OperationCompletions, OperationEmbeddings, OperationDecide, OperationRerank} {
+	for _, want := range []string{OperationCompletions, OperationEmbeddings, OperationDecide, OperationRerank, OperationRealtime} {
 		if op, ok := c.operation(want); ok {
 			return op, true
 		}

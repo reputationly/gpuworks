@@ -18,6 +18,9 @@ func TestHealthCheckOperation(t *testing.T) {
 		"image only":           {[]Operation{{Type: OperationImageGenerate}}, ""},
 		"decision over rerank": {[]Operation{{Type: OperationRerank, Endpoint: "/v1/rerank"}, {Type: OperationDecide, Endpoint: "/v1/systemone"}}, OperationDecide},
 		"chat before decision": {[]Operation{{Type: OperationDecide, Endpoint: "/v1/systemone"}, {Type: OperationChat, Endpoint: "/v1/chat/completions"}}, OperationChat},
+		"realtime only":        {[]Operation{{Type: OperationRealtime, Endpoint: "/v1/realtime"}}, OperationRealtime},
+		"realtime last":        {[]Operation{{Type: OperationRealtime, Endpoint: "/v1/realtime"}, {Type: OperationEmbeddings, Endpoint: "/v1/embeddings"}}, OperationEmbeddings},
+		"chat before realtime": {[]Operation{{Type: OperationRealtime, Endpoint: "/v1/realtime"}, {Type: OperationChat, Endpoint: "/v1/chat/completions"}}, OperationChat},
 		"no operations at all": {nil, ""},
 	} {
 		op, ok := Contract{Operations: tc.ops}.CheckOperation()

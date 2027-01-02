@@ -616,21 +616,27 @@ func TestProxyAccountingContractMismatchCountedForResolvedDeployment(t *testing.
 	}
 }
 
-// TestProxyAccountingWebSocketUpgradeCountedAsClass2xx covers item 7: a
-// successful WebSocket upgrade (101) must still show up in requests_total so
-// a WebSocket-only deployment isn't invisible in accounting.
-func TestProxyAccountingWebSocketUpgradeCountedAsClass2xx(t *testing.T) {
+// TestProxyAccountingWebSocketUpgradeCountedAsUpgraded covers the upgrade
+// accounting: a successful WebSocket upgrade (101) shows up in requests_total
+// under the upgraded class, stays in flight for the whole session rather
+// than ending at the handshake, and never contributes a duration - a
+// session's length is not a request latency.
+func TestProxyAccountingWebSocketUpgradeCountedAsUpgraded(t *testing.T) {
 	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
 		defer conn.CloseNow()
-		typ, data, err := conn.Read(r.Context())
-		if err != nil {
-			return
+		for {
+			typ, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			if err := conn.Write(r.Context(), typ, data); err != nil {
+				return
+			}
 		}
-		_ = conn.Write(r.Context(), typ, data)
 	})
 	p, acct, apiKey, depID, closeUpstream := newAccountingProxy(t, upstream)
 	defer closeUpstream()
@@ -658,19 +664,66 @@ func TestProxyAccountingWebSocketUpgradeCountedAsClass2xx(t *testing.T) {
 		t.Fatalf("ws read: %v", err)
 	}
 
+	// While the session is open it is in flight and counted in the
+	// balancer's sessions, but not yet in any class total: it finishes only
+	// when the connection closes.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		acct.mu.Lock()
 		c := acct.counters[depID]
-		got := c != nil && c.classTotals[class2xx] >= 1
+		inflight := int64(0)
+		if c != nil {
+			inflight = c.inflight
+		}
 		acct.mu.Unlock()
-		if got {
+		if inflight == 1 {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("WebSocket upgrade was never counted under class2xx")
+			t.Fatalf("open session inflight = %d, want 1", inflight)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	acct.mu.Lock()
+	c := acct.counters[depID]
+	classed := len(c.classTotals)
+	acct.mu.Unlock()
+	if classed != 0 {
+		t.Fatalf("class totals during open session = %d, want 0", classed)
+	}
+	if got := p.Sessions("omni-instance"); got != 1 {
+		t.Fatalf("Sessions during open session = %d, want 1", got)
+	}
+
+	if err := conn.Close(websocket.StatusNormalClosure, "done"); err != nil {
+		t.Fatalf("ws close: %v", err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		acct.mu.Lock()
+		c := acct.counters[depID]
+		var inflight int64
+		var upgraded uint64
+		if c != nil {
+			inflight, upgraded = c.inflight, c.classTotals[classUpgraded]
+		}
+		acct.mu.Unlock()
+		if inflight == 0 && upgraded == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after close: inflight = %d, upgraded = %d; want 0, 1", inflight, upgraded)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	acct.mu.Lock()
+	durationCount := acct.counters[depID].durationCount
+	acct.mu.Unlock()
+	if durationCount != 0 {
+		t.Fatalf("durationCount = %d, want 0 (a session's length is not a latency)", durationCount)
+	}
+	if got := p.Sessions("omni-instance"); got != 0 {
+		t.Fatalf("Sessions after close = %d, want 0", got)
 	}
 }
 

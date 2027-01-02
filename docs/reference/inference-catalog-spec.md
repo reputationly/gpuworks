@@ -638,7 +638,7 @@ api:
     - {name: seconds, kind: number}
     - {name: size, kind: select, options: [640x360, 1280x720]}
     - {name: input_reference, kind: image, encoding: data_url}
-    example_input:                # 可选：主输入的可用示例值（prompt / input / query；chat 为 message；decide 为 state / questions）
+    example_input:                # 可选：主输入的可用示例值（prompt / input / query；chat 为 message；decide 为 state / questions；realtime 为 session）
       prompt: "A sunrise over mountains"
 ```
 
@@ -655,7 +655,7 @@ api:
 
 `example_input` 给需要特定格式的模型（如 `pfnet/plamo-2-translate` 的标签提示词）提供一个能直接跑通的值：
 模板页「调用方法」的 curl / Python 示例和试验场各页面的初始输入用它代替通用示例，按原样保留（多行、结尾换行都不改）。
-它只影响示例和初始值，从不改写实际请求；通常以该操作的文本主输入为键，值不能为空。`openai.chat` 的主输入 `messages` 是列表，它只接受 `message` 一个键：第一条用户消息的文本（如 `baidu/unlimited-svg` 的 `<image> SVG:`），试验场在空会话里预填它。`systemone.decide` 接受 `state`（状态字符串）与 `questions`（问题映射的无重复键 JSON 字符串，Choice 候选项保持声明顺序；仅声明 `questions` 未声明 `state` 时，示例的 `state` 置为空字符串，且必填多值 `audio` 输入自动附带合法最小 WAV 占位 Data URL）。示例同时带上 `request_defaults`。
+它只影响示例和初始值，从不改写实际请求；通常以该操作的文本主输入为键，值不能为空。`openai.chat` 的主输入 `messages` 是列表，它只接受 `message` 一个键：第一条用户消息的文本（如 `baidu/unlimited-svg` 的 `<image> SVG:`），试验场在空会话里预填它。`systemone.decide` 接受 `state`（状态字符串）与 `questions`（问题映射的无重复键 JSON 字符串，Choice 候选项保持声明顺序；仅声明 `questions` 未声明 `state` 时，示例的 `state` 置为空字符串，且必填多值 `audio` 输入自动附带合法最小 WAV 占位 Data URL）。`openai.realtime` 只接受 `session` 一个键：一个 JSON 对象的文本（试验场实时页把它解析后作为默认 `session.update` 事件的 `session` 发出，未声明或非法时为 `{}`）。示例同时带上 `request_defaults`。
 
 `openai.audio.speech` 还可为 `inputs` 中声明的 `text`、`select` 或 `audio` 字段指定示例值，例如 `voice: casual_female`。
 `data_url` 音频用 `"@reference.wav"` 这样的本地 WAV 文件名，执行示例前准备一段几秒长的清晰人声 WAV。仅在所用模型和 runner 支持参考音频时使用此字段。curl 示例用 `python3` 编码文件，Python 示例在发送前完成同一转换。

@@ -238,6 +238,11 @@ func normalizeRequestDeclaration(operation *Operation, definition Definition) er
 					return fmt.Errorf("example_input.%s: %w", name, err)
 				}
 			}
+			if definition.Type == OperationRealtime && name == RealtimeExampleSession {
+				if err := validateRealtimeExampleSession(value); err != nil {
+					return fmt.Errorf("example_input.%s: %w", name, err)
+				}
+			}
 			example[name] = value // kept as written: a format may end in a newline
 		}
 		operation.ExampleInput = example
@@ -418,6 +423,24 @@ const (
 	DecideExampleQuestions = "questions"
 )
 
+// validateRealtimeExampleSession requires the session example to be one JSON
+// object; what the object holds is the model's own session shape.
+func validateRealtimeExampleSession(raw string) error {
+	var session map[string]any
+	if err := json.Unmarshal([]byte(raw), &session); err != nil {
+		return fmt.Errorf("must be a JSON object: %w", err)
+	}
+	if session == nil {
+		return fmt.Errorf("must be a JSON object")
+	}
+	return nil
+}
+
+// RealtimeExampleSession is the example_input key of a realtime operation:
+// the session object the playground's session.update opens with, as a JSON
+// object in text. It never rewrites an actual request.
+const RealtimeExampleSession = "session"
+
 // exampleInputKey reports whether example_input may give name a value.
 func exampleInputKey(definition Definition, name string) bool {
 	if definition.Type == OperationChat {
@@ -425,6 +448,9 @@ func exampleInputKey(definition Definition, name string) bool {
 	}
 	if definition.Type == OperationDecide {
 		return name == DecideExampleState || name == DecideExampleQuestions
+	}
+	if definition.Type == OperationRealtime {
+		return name == RealtimeExampleSession
 	}
 	return textPrimaryInput(definition, name)
 }

@@ -242,6 +242,7 @@
 .playground-operation-grid pre { max-height: 420px; overflow: auto; padding: 14px; border-radius: 5px; background: #15181c; color: #e9edf2; white-space: pre-wrap; }
 .playground-generated-image, .playground-generated-video { width: 100%; max-height: 430px; border-radius: 6px; background: #111; object-fit: contain; }
 .playground-realtime-page { min-height: 520px; padding: 22px; border: 1px solid #dbdde0; background: #fff; }
+.playground-realtime-transcript { max-height: 200px; overflow: auto; margin: 0; padding: 10px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-raised); color: var(--fg-default); white-space: pre-wrap; overflow-wrap: anywhere; }
 .playground-realtime-log { min-height: 240px; max-height: 440px; overflow: auto; margin: 0; padding: 14px; border-radius: 5px; background: #15181c; color: #e9edf2; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 @media (max-width: 1180px) {

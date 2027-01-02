@@ -72,12 +72,12 @@ Stored names use `gpuworks_proxy_<short-name>`, with the labels `deployment` and
 | `cached_tokens_total` | counter | tokens | Cached input tokens reported by the engine in response `usage` |
 | `completion_tokens_total` | counter | tokens | Output tokens reported by the engine in response `usage` |
 | `prompt_tokens_total` | counter | tokens | Input tokens reported by the engine in response `usage` |
-| `request_duration_ms` | histogram | milliseconds | Time from handing the request to the instance until the last response byte |
-| `requests_inflight` | gauge | requests | Requests the gateway is currently forwarding |
+| `request_duration_ms` | histogram | milliseconds | Time from handing the request to the instance until the last response byte; upgraded sessions (101) are not counted: a session's length is not a request latency |
+| `requests_inflight` | gauge | requests | Requests the gateway is currently forwarding; an open upgraded session counts for the session's whole life |
 | `reported_decode_ms` | histogram | milliseconds | The request's Decode duration reported by the engine in the response (per-request statistic `decode_seconds`), used as a fallback; see below |
 | `reported_prefill_ms` | histogram | milliseconds | The request's Prefill duration reported by the engine in the response (`prefill_seconds`), used as a fallback |
 | `reported_queue_ms` | histogram | milliseconds | The request's queue duration reported by the engine in the response (`queue_seconds`), used as a fallback |
-| `requests_total` | counter | requests | Requests forwarded or rejected by the gateway, grouped by `class` (2xx/4xx/429/5xx/asleep_503) |
+| `requests_total` | counter | requests | Requests forwarded or rejected by the gateway, grouped by `class` (2xx/4xx/429/5xx/asleep_503/upgraded); `upgraded` is a successfully upgraded (101) session, such as a realtime WebSocket |
 | `tpot_ms` | histogram | milliseconds | Gateway-measured TPOT: time from the first to the last generated token in each streaming response, divided by the number of output tokens after the first; used as a fallback |
 | `ttft_ms` | histogram | milliseconds | Time from handing the request to the instance until the first generated token in the streaming response |
 | `usage_missing_total` | counter | requests | Responses received in full but without `usage`; these are the requests omitted from token counts |
@@ -189,7 +189,7 @@ only to the legacy 0.1.38 image profile; the built-in Strata 0.2 profiles do not
 
 <!-- translation-source-sha256: 563ce5377c850cf3fdb563585b05b5a2c6a20ad6871ccf8639e47e01c632c824 ## Metrics -->
 
-<!-- translation-source-sha256: 14a06e771f9422ec09eec9c5c890dc4f0435c501ac0560b9c52e0fe267791a4a ## Gateway Metrics -->
+<!-- translation-source-sha256: 08d560ae6bf6631ccfbc0b2f3c29c55627bb063fbdf404c943eb8128ea564000 ## Gateway Metrics -->
 
 <!-- translation-source-sha256: dbec721fce9f31af554ff970ea4bab151f26f27192f81cef78096c0cbbcbee3a ### Reading and Counting Token Usage -->
 

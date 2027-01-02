@@ -42,8 +42,9 @@ func TestClassifyStatus(t *testing.T) {
 		// asleep always wins regardless of the numeric status passed in.
 		{status: 503, asleep: true, want: classAsleep, wantOK: true},
 		{status: 200, asleep: true, want: classAsleep, wantOK: true},
-		// A successful WebSocket/h2c upgrade handshake folds into 2xx.
-		{status: 101, want: class2xx, wantOK: true},
+		// A successful WebSocket/h2c upgrade handshake is its own class: the
+		// session stays in flight until it ends and its length is not a latency.
+		{status: 101, want: classUpgraded, wantOK: true},
 		// Statuses the contract has no bucket for: counted for duration, not class.
 		{status: 100, wantOK: false},
 		{status: 304, wantOK: false},

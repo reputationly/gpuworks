@@ -99,7 +99,7 @@ func Checks(ctx context.Context, probe Prober, deploymentID uint, instanceUUID s
 			if check.Evidence == "" {
 				check.Evidence = contextErr.Error()
 			}
-		case reply.HTTPStatus != 0 && (reply.HTTPStatus < http.StatusOK || reply.HTTPStatus >= http.StatusMultipleChoices):
+		case reply.HTTPStatus != 0 && !healthcheck.Answered(reply.HTTPStatus):
 			// Evidence is the error body the gateway or engine answered.
 			check.Code = messages.CheckTemplateOperationHTTPError
 		case reply.Message != "" || reply.HTTPStatus == 0:
@@ -124,6 +124,8 @@ func checkKind(operation string) (healthcheck.Kind, bool) {
 		return healthcheck.KindEmbeddings, true
 	case inferenceapi.OperationDecide:
 		return healthcheck.KindDecision, true
+	case inferenceapi.OperationRealtime:
+		return healthcheck.KindRealtime, true
 	}
 	return "", false
 }

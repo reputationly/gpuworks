@@ -1,11 +1,18 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"gpuworks.ai/gpuworks/internal/server/uxrecord"
@@ -111,6 +118,9 @@ func probeRequest(ctx context.Context, tenant uint, path, instanceUUID string) (
 }
 
 func (p *Proxy) probeSelected(ctx context.Context, deploymentID uint, path string, payload map[string]any, servedName string, tgt target) (out ProbeReply) {
+	if payload == nil {
+		return p.probeRealtime(ctx, deploymentID, path, servedName, tgt)
+	}
 	body := make(map[string]any, len(payload)+1)
 	for k, v := range payload {
 		body[k] = v
@@ -150,6 +160,93 @@ func (p *Proxy) probeSelected(ctx context.Context, deploymentID uint, path strin
 	}
 	return out
 }
+
+// probeRealtime probes a realtime endpoint: a WebSocket upgrade the service
+// answers with a 101, which the reverse proxy then tears down at once - the
+// engine never sees a client message (autostart=0 asks it not to open a
+// model session before one), and no session outlives the check. The request
+// takes the same path a client's would, unaccounted.
+func (p *Proxy) probeRealtime(ctx context.Context, deploymentID uint, path, servedName string, tgt target) (out ProbeReply) {
+	trace := &probeTrace{instanceUUID: tgt.instanceUUID}
+	key := make([]byte, 16)
+	if _, err := rand.Read(key); err != nil {
+		p.releaseTarget(tgt)
+		return ProbeReply{Message: err.Error()}
+	}
+	req, err := http.NewRequestWithContext(context.WithValue(ctx, probeKey, trace), http.MethodGet, realtimeProbeURL(path, servedName), nil)
+	if err != nil {
+		p.releaseTarget(tgt)
+		return ProbeReply{Message: err.Error()}
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", base64.StdEncoding.EncodeToString(key))
+	w := &probeWriter{header: http.Header{}}
+	defer func() {
+		if failure := recover(); failure != nil {
+			if failure != http.ErrAbortHandler {
+				panic(failure)
+			}
+			out = ProbeReply{HTTPStatus: w.status, InstanceUUID: trace.instanceUUID, Message: "the upstream response body was interrupted"}
+		}
+	}()
+	p.serveSelectedTarget(w, req, servedName, tgt, deploymentID)
+	out = ProbeReply{DataLaneUnavailable: trace.dataLaneUnavailable, HTTPStatus: w.status, InstanceUUID: trace.instanceUUID, PrefillUUID: trace.prefillUUID, Message: trace.message}
+	switch {
+	case ctx.Err() != nil:
+		out.Message = ctx.Err().Error()
+	case out.HTTPStatus != http.StatusSwitchingProtocols:
+		out.Message = clip(strings.TrimSpace(w.body.String()), probeMessageMax)
+	}
+	return out
+}
+
+// realtimeProbeURL is the realtime endpoint's address for a probe: the model
+// the deployment serves under and autostart=0, which asks a server that
+// knows it to wait for the first client message rather than opening a model
+// session on connect; one that does not ignores it.
+func realtimeProbeURL(path, servedName string) string {
+	q := url.Values{}
+	q.Set("model", servedName)
+	q.Set("autostart", "0")
+	return path + "?" + q.Encode()
+}
+
+// Hijack answers the reverse proxy's upgrade of a probe: it records the 101
+// and hands over a connection whose reads fail at once. A read error - not
+// io.EOF, after which the reverse proxy would wait for the other direction -
+// ends the copy both ways, so the engine's side of the upgrade is closed
+// immediately even though the engine itself keeps it open.
+func (w *probeWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if w.status == 0 {
+		w.status = http.StatusSwitchingProtocols
+	}
+	conn := &probeConn{}
+	rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
+	return conn, rw, nil
+}
+
+var errProbeConnClosed = errors.New("probe: upgrade answered, connection closed")
+
+// probeConn is the client side of a probe's answered upgrade: writes discard
+// (the reverse proxy writes the 101's headers here) and reads fail, so the
+// proxy tears the session down instead of holding it open.
+type probeConn struct{}
+
+func (*probeConn) Read([]byte) (int, error)         { return 0, errProbeConnClosed }
+func (*probeConn) Write(b []byte) (int, error)      { return len(b), nil }
+func (*probeConn) Close() error                     { return nil }
+func (*probeConn) LocalAddr() net.Addr              { return probeAddr("local") }
+func (*probeConn) RemoteAddr() net.Addr             { return probeAddr("remote") }
+func (*probeConn) SetDeadline(time.Time) error      { return nil }
+func (*probeConn) SetReadDeadline(time.Time) error  { return nil }
+func (*probeConn) SetWriteDeadline(time.Time) error { return nil }
+
+type probeAddr string
+
+func (a probeAddr) Network() string { return "probe" }
+func (a probeAddr) String() string  { return string(a) }
 
 // probeTarget picks the replica a probe of the deployment goes to: from the
 // route snapshot when it has one ready, else from the store, as a request

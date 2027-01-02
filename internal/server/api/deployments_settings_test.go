@@ -66,7 +66,7 @@ func TestDeploymentSettingRefusals(t *testing.T) {
 		{"threshold below", rig.plain, "health-check", `{"enabled":false,"threshold_sec":-1}`, threshold(-1)},
 		{"threshold above", rig.plain, "health-check", `{"enabled":false,"threshold_sec":601}`, threshold(601)},
 		{"threshold before the model", rig.plain, "health-check", `{"enabled":true,"threshold_sec":601}`, threshold(601)},
-		{"health check of an unknown model", rig.plain, "health-check", `{"enabled":true}`, `{"code":"FIELD_INVALID","error":"the model has no operation supported by health checks","params":{"detail":"health checks require chat, text completion, embeddings, reranking or System One decisions","field":"health_check"}}`},
+		{"health check of an unknown model", rig.plain, "health-check", `{"enabled":true}`, `{"code":"FIELD_INVALID","error":"the model has no operation supported by health checks","params":{"detail":"health checks require chat, text completion, embeddings, reranking, System One decisions or realtime","field":"health_check"}}`},
 		{"tokenize not stated", rig.plain, "tokenize", `{}`, `{"code":"FIELD_INVALID","error":"enabled is required","params":{"detail":"enabled must be true or false","field":"enabled"}}`},
 		{"replacement wait below", rig.plain, "node-replacement", `{"after_sec":59}`, replacement},
 		{"replacement wait above", rig.plain, "node-replacement", `{"after_sec":604801}`, replacement},

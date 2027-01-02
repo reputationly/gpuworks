@@ -7,19 +7,20 @@ package uxrecord
 type Result string
 
 const (
-	// ResultCompleted is a 2xx reply copied whole that the engine ended on
-	// its own (or with no finish reason at all).
+	// ResultCompleted is a successful reply copied whole that the engine
+	// ended on its own (or with no finish reason at all); a realtime
+	// session (101) that ended normally is completed too.
 	ResultCompleted Result = "completed"
-	// ResultLength is a 2xx reply copied whole that the engine stopped at
-	// the request's output limit (finish_reason "length").
+	// ResultLength is a successful reply copied whole that the engine
+	// stopped at the request's output limit (finish_reason "length").
 	ResultLength Result = "length"
-	// ResultClientClosed is a 2xx reply the client stopped reading.
+	// ResultClientClosed is a successful reply the client stopped reading.
 	ResultClientClosed Result = "client_closed"
-	// ResultInterrupted is a 2xx reply whose connection was cut before its
-	// end.
+	// ResultInterrupted is a successful reply whose connection was cut
+	// before its end.
 	ResultInterrupted Result = "interrupted"
 	// ResultError is a request the instance never answered or answered with
-	// a non-2xx status.
+	// a non-success status.
 	ResultError Result = "error"
 )
 
@@ -31,10 +32,17 @@ func Results() []Result {
 // FinishLength is the finish reason of a reply cut at its output limit.
 const FinishLength = "length"
 
+// successStatus is a status the instance served the request with: 2xx, or a
+// 101 upgrade answer opening a realtime session - the session is the
+// success, not an error.
+func successStatus(status int) bool {
+	return status == 101 || (status >= 200 && status < 300)
+}
+
 // ResultOf classifies a finished request.
 func ResultOf(r Request) Result {
 	switch {
-	case r.Outcome == OutcomeUpstreamError || r.Status < 200 || r.Status >= 300:
+	case r.Outcome == OutcomeUpstreamError || !successStatus(r.Status):
 		return ResultError
 	case r.Outcome == OutcomeClientClosed:
 		return ResultClientClosed

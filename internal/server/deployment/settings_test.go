@@ -239,7 +239,7 @@ func TestARefusedSettingWritesNothing(t *testing.T) {
 	threshold := func(got string) map[string]any {
 		return map[string]any{"field": "health_check_threshold_sec", "detail": "health_check_threshold_sec must be between 1 and 600 seconds (got " + got + ")"}
 	}
-	noCheck := map[string]any{"field": "health_check", "detail": "health checks require chat, text completion, embeddings, reranking or System One decisions"}
+	noCheck := map[string]any{"field": "health_check", "detail": "health checks require chat, text completion, embeddings, reranking, System One decisions or realtime"}
 	wait := map[string]any{"minimum": 60, "maximum": 604800}
 	idle := dto.YieldPolicyRequest{Policy: "idle"}
 	idleFor := func(sec int) dto.YieldPolicyRequest { return dto.YieldPolicyRequest{Policy: "idle", IdleSec: &sec} }

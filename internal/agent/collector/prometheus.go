@@ -94,6 +94,9 @@ func parsePrometheus(r io.Reader, in RunningInstance, node string, now int64, lo
 	}
 
 	for _, line := range lines {
+		if skipNonZeroVllmStage(line) {
+			continue
+		}
 		if dst, extra, ok := lookupHistogram(metricMap, line.name, line.labels); ok {
 			add(dst, extra, line.value, true)
 			continue
@@ -445,4 +448,24 @@ func unquoteLabel(value string) string {
 		return value[1 : len(value)-1]
 	}
 	return value
+}
+
+// skipNonZeroVllmStage reports whether a vllm:* exposition line belongs to a
+// pipeline stage other than the first. vLLM-Omni exposes every vllm:* family
+// once per stage (stage="0|1|2", replica="n"): stage 0 is the pipeline's
+// language model, the later ones its talker and vocoder, so summing them -
+// as the counter folding above otherwise would - mixes their units into one
+// throughput/latency figure. Only stage 0 is read; a line without the label
+// (a single-stage vLLM) is unchanged.
+func skipNonZeroVllmStage(line expositionLine) bool {
+	if !strings.HasPrefix(line.name, "vllm:") || line.labels == "" {
+		return false
+	}
+	for _, have := range splitLabels(line.labels) {
+		key, value, ok := strings.Cut(have, "=")
+		if ok && key == "stage" {
+			return unquoteLabel(value) != "0"
+		}
+	}
+	return false
 }

@@ -13,15 +13,23 @@ import (
 // (SetInstanceViews); without one, draining waits only for the minimum below.
 type DrainProbe interface {
 	InFlight(instanceUUID string) int
+	// Sessions is how many upgraded sessions (WebSocket/h2c) the instance
+	// still holds: a realtime session is meant to outlast any request, so
+	// it is given drainSessionMax instead of drainMax.
+	Sessions(instanceUUID string) int
 }
 
 // Draining bounds. The gateway stops routing new work to a draining instance
 // as soon as its route table rebuilds; drainMin covers that rebuild. drainMax
 // bounds the wait for a request that never finishes.
 const (
-	drainMin  = 3 * time.Second
-	drainMax  = 5 * time.Minute
-	drainPoll = 2 * time.Second
+	drainMin = 3 * time.Second
+	drainMax = 5 * time.Minute
+	// drainSessionMax bounds the wait for an instance still serving an
+	// upgraded session: a realtime session lasts up to about half an hour,
+	// so cutting it at drainMax would break it in the middle.
+	drainSessionMax = 35 * time.Minute
+	drainPoll       = 2 * time.Second
 	// DefaultTermDrainIdleWindow is how long a new leadership term of a
 	// cluster member waits from its start (Controller.watchingSince) before
 	// treating zero gateway in-flight work as idle for draining instances:
@@ -72,7 +80,8 @@ func (c *Controller) drainedUnits(depID uint, draining []store.Instance) []store
 	now := c.now()
 	unseen := c.inTermDrainIdleWindow(now)
 	busy := func(uuid string) bool { return unseen || (c.views.drain != nil && c.views.drain.InFlight(uuid) > 0) }
-	done, waiting := c.drainClocks.advance(depID, uuids, now, busy)
+	sessions := func(uuid string) bool { return c.views.drain != nil && c.views.drain.Sessions(uuid) > 0 }
+	done, waiting := c.drainClocks.advance(depID, uuids, now, busy, sessions)
 	var ready []store.Instance
 	for i := range draining {
 		if done[draining[i].UUID] {
@@ -93,11 +102,12 @@ type drainClocks struct {
 }
 
 // advance moves dep's clocks to now for the instances still draining and
-// says which may be removed (drained for drainMax, or for drainMin while not
-// busy) and whether any is still waiting. The clocks are rebuilt each pass
+// says which may be removed (drained for drainMax - or drainSessionMax while
+// it still serves an upgraded session - or for drainMin while not busy) and
+// whether any is still waiting. The clocks are rebuilt each pass
 // from the instances still draining, so one that left some other way leaves
 // no clock behind.
-func (d *drainClocks) advance(dep uint, draining []string, now time.Time, busy func(string) bool) (ready map[string]bool, waiting bool) {
+func (d *drainClocks) advance(dep uint, draining []string, now time.Time, busy func(string) bool, sessions func(string) bool) (ready map[string]bool, waiting bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	clocks := d.byDep[dep]
@@ -111,7 +121,11 @@ func (d *drainClocks) advance(dep uint, draining []string, now time.Time, busy f
 			continue
 		}
 		elapsed := now.Sub(since)
-		if elapsed >= drainMax || (elapsed >= drainMin && !busy(uuid)) {
+		bound := drainMax
+		if sessions != nil && sessions(uuid) {
+			bound = drainSessionMax
+		}
+		if elapsed >= bound || (elapsed >= drainMin && !busy(uuid)) {
 			ready[uuid] = true
 			continue
 		}

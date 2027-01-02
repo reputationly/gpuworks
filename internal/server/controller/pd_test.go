@@ -224,6 +224,8 @@ type fakeDrainProbe map[string]int
 
 func (f fakeDrainProbe) InFlight(uuid string) int { return f[uuid] }
 
+func (f fakeDrainProbe) Sessions(string) int { return 0 }
+
 func TestPDReconcileDrainsInstancesWithoutUnit(t *testing.T) {
 	f := newPDFixture(t, "pd_reconcile_scale_down", twoPrefillOneDecode)
 	insts := f.reconcile(t)

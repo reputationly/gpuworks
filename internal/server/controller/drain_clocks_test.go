@@ -45,7 +45,7 @@ func TestDrainClocksBounds(t *testing.T) {
 		{drainMax - time.Nanosecond, nil, true},
 		{drainMax, []string{"busy"}, false},
 	} {
-		ready, waiting := d.advance(1, both, start.Add(step.at), isBusy)
+		ready, waiting := d.advance(1, both, start.Add(step.at), isBusy, nil)
 		if len(ready) != len(step.ready) || waiting != step.waiting {
 			t.Fatalf("at %s: ready %v, waiting %v; want %v, %v", step.at, ready, waiting, step.ready, step.waiting)
 		}
@@ -58,6 +58,33 @@ func TestDrainClocksBounds(t *testing.T) {
 	}
 	if d.of(1) != nil {
 		t.Fatalf("clocks left after every instance drained: %v", d.of(1))
+	}
+}
+
+// An instance still serving an upgraded session is not removed at drainMax:
+// a realtime session outlasts any ordinary request, so its bound is
+// drainSessionMax. One without a session is removed at drainMax as before.
+func TestDrainClocksSessionBound(t *testing.T) {
+	start := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	isBusy := func(string) bool { return true }
+	hasSession := func(uuid string) bool { return uuid == "session" }
+	var d drainClocks
+	both := []string{"session", "plain"}
+	d.advance(1, both, start, isBusy, hasSession)
+	ready, _ := d.advance(1, both, start.Add(drainMax), isBusy, hasSession)
+	if ready["session"] {
+		t.Fatal("instance with a session removed at drainMax")
+	}
+	if !ready["plain"] {
+		t.Fatal("instance without a session not removed at drainMax")
+	}
+	ready, _ = d.advance(1, []string{"session"}, start.Add(drainSessionMax-time.Nanosecond), isBusy, hasSession)
+	if ready["session"] {
+		t.Fatal("instance with a session removed before drainSessionMax")
+	}
+	ready, _ = d.advance(1, []string{"session"}, start.Add(drainSessionMax), isBusy, hasSession)
+	if !ready["session"] {
+		t.Fatal("instance with a session not removed at drainSessionMax")
 	}
 }
 
@@ -95,6 +122,8 @@ func TestDrainedUnitsKeepTheirOrder(t *testing.T) {
 type staticDrainProbe map[string]int
 
 func (p staticDrainProbe) InFlight(uuid string) int { return p[uuid] }
+
+func (p staticDrainProbe) Sessions(string) int { return 0 }
 
 // On a cluster member, a new leadership term waits a full term idle window
 // from watchingSince before trusting zero gateway in-flight work as idle for

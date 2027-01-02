@@ -72,12 +72,12 @@
 | `cached_tokens_total` | counter | tokens | 回复 `usage` 里引擎报告的命中缓存的输入 token |
 | `completion_tokens_total` | counter | tokens | 回复 `usage` 里引擎报告的输出 token |
 | `prompt_tokens_total` | counter | tokens | 回复 `usage` 里引擎报告的输入 token |
-| `request_duration_ms` | histogram | milliseconds | 请求交给实例到回复最后一个字节的耗时 |
-| `requests_inflight` | gauge | requests | 网关正在转发的请求数 |
+| `request_duration_ms` | histogram | milliseconds | 请求交给实例到回复最后一个字节的耗时；升级会话（101）不计入：会话的时长不是请求延迟 |
+| `requests_inflight` | gauge | requests | 网关正在转发的请求数；打开的升级会话在整个会话期间都算在飞 |
 | `reported_decode_ms` | histogram | milliseconds | 引擎在回复里自报的该请求 Decode 耗时（逐请求统计 `decode_seconds`），兜底用，见下 |
 | `reported_prefill_ms` | histogram | milliseconds | 引擎在回复里自报的该请求 Prefill 耗时（`prefill_seconds`），兜底用 |
 | `reported_queue_ms` | histogram | milliseconds | 引擎在回复里自报的该请求排队耗时（`queue_seconds`），兜底用 |
-| `requests_total` | counter | requests | 网关转发或拒绝的请求，按 `class`（2xx/4xx/429/5xx/asleep_503）分 |
+| `requests_total` | counter | requests | 网关转发或拒绝的请求，按 `class`（2xx/4xx/429/5xx/asleep_503/upgraded）分；`upgraded` 是升级成功（101）的会话，如实时 WebSocket |
 | `tpot_ms` | histogram | milliseconds | 网关口径的 TPOT：每个流式回复从第一个到最后一个生成 token 的时间，除以第一个之后的输出 token 数，兜底用 |
 | `ttft_ms` | histogram | milliseconds | 请求交给实例到流式回复第一个生成 token 的耗时 |
 | `usage_missing_total` | counter | requests | 完整收到、但没有带 `usage` 的回复数；token 计数少算的就是这些请求 |

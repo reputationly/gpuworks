@@ -489,6 +489,26 @@ func TestDecisionExampleHonorsDeclaredQuestionsAndRejectsMalformedOnes(t *testin
 	}
 }
 
+// A realtime operation's example_input.session is the session object the
+// playground opens with, validated as one JSON object.
+func TestRealtimeExampleSessionValidation(t *testing.T) {
+	valid := Operation{Type: OperationRealtime, ExampleInput: map[string]string{"session": `{"audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}`}}
+	if _, err := NormalizeContract(Contract{Operations: []Operation{valid}}); err != nil {
+		t.Fatalf("valid session rejected: %v", err)
+	}
+	for name, op := range map[string]Operation{
+		"not json":    {Type: OperationRealtime, ExampleInput: map[string]string{"session": "not-json"}},
+		"an array":    {Type: OperationRealtime, ExampleInput: map[string]string{"session": `["audio"]`}},
+		"a string":    {Type: OperationRealtime, ExampleInput: map[string]string{"session": `"audio"`}},
+		"json null":   {Type: OperationRealtime, ExampleInput: map[string]string{"session": "null"}},
+		"unknown key": {Type: OperationRealtime, ExampleInput: map[string]string{"message": "x"}},
+	} {
+		if _, err := NormalizeContract(Contract{Operations: []Operation{op}}); err == nil || !strings.Contains(err.Error(), "example_input") {
+			t.Errorf("%s: expected example_input error, got %v", name, err)
+		}
+	}
+}
+
 // A chat operation's example_input names the first user message's text, and
 // its usage example carries that text and the operation's request_defaults:
 // the example is a request that works for a model needing a fixed prompt and

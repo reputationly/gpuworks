@@ -124,11 +124,11 @@ func scanRequest(rows *sql.Rows, seq *int64) (uxrecord.Request, error) {
 // resultSQL is uxrecord.ResultOf as WHERE terms over a req_ table aliased r,
 // one per result; TestResultFilterMatchesGoRule holds them to it.
 var resultSQL = map[uxrecord.Result]string{
-	uxrecord.ResultError:        "(r.outcome = 2 OR r.status < 200 OR r.status >= 300)",
-	uxrecord.ResultClientClosed: "(r.outcome = 1 AND r.status BETWEEN 200 AND 299)",
-	uxrecord.ResultInterrupted:  "(r.outcome = 3 AND r.status BETWEEN 200 AND 299)",
-	uxrecord.ResultLength:       "(r.outcome = 0 AND r.status BETWEEN 200 AND 299 AND r.finish_reason = 'length')",
-	uxrecord.ResultCompleted:    "(r.outcome = 0 AND r.status BETWEEN 200 AND 299 AND r.finish_reason != 'length')",
+	uxrecord.ResultError:        "(r.outcome = 2 OR (r.status < 200 AND r.status != 101) OR r.status >= 300)",
+	uxrecord.ResultClientClosed: "(r.outcome = 1 AND (r.status BETWEEN 200 AND 299 OR r.status = 101))",
+	uxrecord.ResultInterrupted:  "(r.outcome = 3 AND (r.status BETWEEN 200 AND 299 OR r.status = 101))",
+	uxrecord.ResultLength:       "(r.outcome = 0 AND (r.status BETWEEN 200 AND 299 OR r.status = 101) AND r.finish_reason = 'length')",
+	uxrecord.ResultCompleted:    "(r.outcome = 0 AND (r.status BETWEEN 200 AND 299 OR r.status = 101) AND r.finish_reason != 'length')",
 }
 
 // requestSQL is the per-partition page query. The deployment (or key)

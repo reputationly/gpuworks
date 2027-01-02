@@ -203,7 +203,9 @@ func addQuality(q *Quality, rec *uxrecord.Request, w int64) {
 	if result != uxrecord.ResultCompleted && result != uxrecord.ResultLength {
 		return
 	}
-	if rec.EndMS >= 0 {
+	// A session's length is not a request latency: a realtime session (101)
+	// counts as completed but stays out of the end-to-end figure.
+	if rec.EndMS >= 0 && rec.Status != 101 {
 		q.EndToEnd.ObserveN(float64(rec.EndMS), w)
 	}
 	first := firstTokenMS(rec)

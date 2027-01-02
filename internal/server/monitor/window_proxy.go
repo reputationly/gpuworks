@@ -27,6 +27,12 @@ const (
 	errClass5xx    = "5xx"
 	errClass429    = "429"
 	errClassAsleep = "asleep_503"
+	// classUpgraded mirrors proxy/accounting.go's class for a successful
+	// upgrade handshake (101). Its sessions are requests the engine's own
+	// success counter never counts, so the alignment row excludes them -
+	// but error rates still divide by all traffic, so it is not one of the
+	// errClass constants above.
+	classUpgraded = "upgraded"
 )
 
 // computeProxySignals fills RequestsPerSec, ErrRate4xx/5xx/429/Asleep,
@@ -73,6 +79,7 @@ func computeProxySignals(w *Window, series WindowSeries) {
 	w.ProxyRequestsDelta = SumSeriesDelta(series.ProxyRequestsTotal)
 	w.ClientErrorsDelta = SumSeriesDelta(byClass[errClass4xx]) + SumSeriesDelta(byClass[errClass429])
 	w.ServerErrorsDelta = SumSeriesDelta(byClass[errClass5xx]) + SumSeriesDelta(byClass[errClassAsleep])
+	w.UpgradedDelta = SumSeriesDelta(byClass[classUpgraded])
 }
 
 // errShare divides classRate by total at every bucket both have a point for

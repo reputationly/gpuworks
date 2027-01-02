@@ -57,6 +57,12 @@ const (
 	class429    reqClass = "429"
 	class5xx    reqClass = "5xx"
 	classAsleep reqClass = "asleep_503"
+	// classUpgraded is a successful upgrade handshake (101): a WebSocket or
+	// h2c session, which stays open long past its handshake. It counts in
+	// requests_total so a realtime deployment's sessions stay visible, but
+	// separate from 2xx: a session's length is not a request latency, so it
+	// never contributes to duration_sum/count or the response histograms.
+	classUpgraded reqClass = "upgraded"
 )
 
 // classifyStatus buckets an upstream/rejection HTTP status into one of the
@@ -66,9 +72,10 @@ const (
 // plain 503 that would otherwise fall into class5xx.
 //
 // A 101 Switching Protocols response (a successful WebSocket/h2c upgrade
-// handshake) is folded into class2xx: it is the closest the fixed class set
-// has to "the upgrade succeeded", and without this a WebSocket-only
-// deployment would show zero requests despite serving traffic.
+// handshake) is its own class, classUpgraded: the session it opens ends long
+// after its handshake, so neither its length nor its handshake time is a
+// request latency, and without a class a WebSocket-only deployment would
+// show zero requests despite serving traffic.
 //
 // ok is false for status codes the contract does not define a class for
 // (other 1xx/3xx, or zero e.g. a request that never received any upstream
@@ -79,7 +86,7 @@ func classifyStatus(status int, asleep bool) (reqClass, bool) {
 	case asleep:
 		return classAsleep, true
 	case status == http.StatusSwitchingProtocols:
-		return class2xx, true
+		return classUpgraded, true
 	case status == http.StatusTooManyRequests:
 		return class429, true
 	case status >= 200 && status < 300:
@@ -361,13 +368,19 @@ func (a *Accountant) RecordImmediate(deploymentID uint, status int, asleep bool)
 func (a *Accountant) record(deploymentID uint, status int, asleep bool, duration time.Duration, wasDispatched bool, stats responseStats, fallbacks []inferencemetrics.GatewayFallback) {
 	a.mu.Lock()
 	c := a.deploymentLocked(deploymentID)
+	class, classified := classifyStatus(status, asleep)
 	if wasDispatched {
 		c.inflight--
-		c.durationSumMs += float64(duration) / float64(time.Millisecond)
-		c.durationCount++
-		c.response.record(duration, stats, fallbacks)
+		// An upgraded session's end is the end of the session, not the
+		// reply's latency: recording its duration would book a minutes-long
+		// WebSocket as one slow request.
+		if class != classUpgraded {
+			c.durationSumMs += float64(duration) / float64(time.Millisecond)
+			c.durationCount++
+			c.response.record(duration, stats, fallbacks)
+		}
 	}
-	if class, ok := classifyStatus(status, asleep); ok {
+	if classified {
 		c.classTotals[class]++
 	}
 	c.lastRequestAt = a.clock()

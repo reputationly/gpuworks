@@ -38,6 +38,10 @@ type instanceState struct {
 	inflight      inflightCounts
 	failStreak    int
 	cooldownUntil time.Time
+	// upgraded is how many of the inflight leases are open upgrade
+	// (WebSocket/h2c) sessions: the drain bounds those separately, since a
+	// realtime session is meant to last far longer than a request.
+	upgraded int
 }
 type balancer struct {
 	mu     sync.Mutex
@@ -59,9 +63,40 @@ type lease struct {
 	c candidate
 	// priority is the value the lease was counted under (admission), and
 	// is given back under.
-	priority  int
+	priority int
+	// upgraded marks the lease of a request whose reply was a 101: it is
+	// held for the whole upgraded session, and release gives back the
+	// upgraded count with it.
+	upgraded  bool
 	once      sync.Once
 	releaseFn func(attemptOutcome)
+}
+
+// markUpgraded marks the lease of a reply the upstream upgraded (101), so the
+// instance's open sessions can be counted apart from its ordinary requests.
+// The lease's release gives the count back. Marking an already marked lease
+// is a no-op.
+func (b *balancer) markUpgraded(l *lease) {
+	if l == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if l.upgraded {
+		return
+	}
+	l.upgraded = true
+	b.state(l.c.instanceUUID).upgraded++
+}
+
+// sessions is how many upgraded sessions the instance currently holds.
+func (b *balancer) sessions(uuid string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s, ok := b.states[uuid]; ok {
+		return s.upgraded
+	}
+	return 0
 }
 
 func newBalancer(load *engineLoad) *balancer {
@@ -209,6 +244,9 @@ func (b *balancer) release(l *lease, outcome attemptOutcome) {
 		defer b.mu.Unlock()
 		s := b.state(l.c.instanceUUID)
 		s.inflight.remove(l.priority)
+		if l.upgraded && s.upgraded > 0 {
+			s.upgraded--
+		}
 		switch outcome {
 		case outcomeOK:
 			s.failStreak = 0

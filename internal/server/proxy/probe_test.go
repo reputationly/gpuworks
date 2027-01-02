@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"gpuworks.ai/gpuworks/internal/proto"
 	"gpuworks.ai/gpuworks/internal/server/healthcheck"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -207,5 +209,76 @@ func TestProbeDataLaneUnavailableAwaitsSessionAndRecovers(t *testing.T) {
 	h = checker.Health(dep.ID)
 	if h.Status != healthcheck.StatusOK || h.AwaitingReplica || len(h.Recent) != 1 || h.Recent[0].Status != healthcheck.StatusOK {
 		t.Fatalf("health after agent registered = %+v; want ok with 1 probe and no prior failure", h)
+	}
+}
+
+// A realtime probe is a WebSocket upgrade the engine answers 101: the probe
+// returns at once even though the engine never closes its side, the engine
+// saw the deployment's served model and autostart=0, nothing is accounted,
+// and the lease is released.
+func TestRealtimeProbeAnswers101AndClosesAtOnce(t *testing.T) {
+	upstreamSeen := make(chan string, 1)
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/realtime" {
+			http.NotFound(w, r)
+			return
+		}
+		upstreamSeen <- r.URL.RawQuery
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		// The engine holds the session open, as a realtime service does
+		// waiting for the first client message; it never closes here.
+		_, _, _ = conn.Read(context.Background())
+		_ = conn.CloseNow()
+	})
+	p, acct, _, depID, closeUpstream := newAccountingProxy(t, upstream)
+	defer closeUpstream()
+
+	start := time.Now()
+	reply := p.Probe(context.Background(), depID, "/v1/realtime", nil)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("the probe took %s against an engine that never closes", elapsed)
+	}
+	if reply.HTTPStatus != http.StatusSwitchingProtocols || reply.Message != "" {
+		t.Fatalf("reply = %+v, want 101", reply)
+	}
+	select {
+	case query := <-upstreamSeen:
+		if !strings.Contains(query, "autostart=0") || !strings.Contains(query, "model=omni") {
+			t.Errorf("the engine's query = %q, want autostart=0 and the model", query)
+		}
+	default:
+		t.Error("the engine never saw the probe")
+	}
+	if _, samples := acct.snapshotAndClearDirty(); len(samples) != 0 {
+		t.Errorf("a realtime probe was accounted: %+v", samples)
+	}
+	if got := p.InFlight("omni-instance"); got != 0 {
+		t.Errorf("in-flight leases after the probe = %d, want 0", got)
+	}
+	if got := p.Sessions("omni-instance"); got != 0 {
+		t.Errorf("sessions after the probe = %d, want 0", got)
+	}
+}
+
+// An engine that refuses the upgrade fails the probe.
+func TestRealtimeProbeRefusedUpgradeFails(t *testing.T) {
+	upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "no", http.StatusServiceUnavailable)
+	})
+	p, acct, _, depID, closeUpstream := newAccountingProxy(t, upstream)
+	defer closeUpstream()
+
+	reply := p.Probe(context.Background(), depID, "/v1/realtime", nil)
+	if reply.HTTPStatus != http.StatusServiceUnavailable {
+		t.Fatalf("reply = %+v, want 503", reply)
+	}
+	if _, samples := acct.snapshotAndClearDirty(); len(samples) != 0 {
+		t.Errorf("a refused realtime probe was accounted: %+v", samples)
+	}
+	if got := p.InFlight("omni-instance"); got != 0 {
+		t.Errorf("in-flight leases after the probe = %d, want 0", got)
 	}
 }

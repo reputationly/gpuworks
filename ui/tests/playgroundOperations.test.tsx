@@ -66,6 +66,21 @@ class WebSocketStub {
   send(value: string) { this.sent.push(value); }
   close() { this.readyState = 3; this.onclose?.(); }
 }
+class AudioContextStub {
+  readonly sampleRate = 24000;
+  readonly destination = {};
+  currentTime = 0;
+  state = "running";
+  resume() { return Promise.resolve(); }
+  close() { return Promise.resolve(); }
+  createBuffer(channels: number, length: number) {
+    return { numberOfChannels: channels, length, copyToChannel: () => undefined };
+  }
+  createBufferSource() {
+    return { buffer: null, connect: () => undefined, start: () => undefined };
+  }
+}
+Object.defineProperty(globalThis, "AudioContext", { value: AudioContextStub, configurable: true });
 Object.defineProperty(globalThis, "WebSocket", { value: WebSocketStub, configurable: true });
 Object.defineProperty(dom.window, "WebSocket", { value: WebSocketStub, configurable: true });
 Object.defineProperties(dom.window.HTMLElement.prototype, {
@@ -90,7 +105,7 @@ await i18n.use(initReactI18next).init({
 });
 
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
-const { act, cleanup, render, screen, waitFor } = await import("@testing-library/react");
+const { act, cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
 const userEvent = (await import("@testing-library/user-event")).default;
 const { default: PlaygroundPage } = await import("../src/pages/playground/PlaygroundPage.tsx");
 const { default: ChatPage } = await import("../src/pages/playground/ChatPage.tsx");
@@ -169,6 +184,109 @@ test("Realtime playground opens the declared WebSocket route and sends validated
     assert.deepEqual(socket.sent, ['{"type":"session.update","model":"realtime-model","session":{}}']);
   socket.onmessage?.({ data: '{"type":"session.created"}' });
   assert.ok(await screen.findByText(/session\.created/));
+});
+
+test("Realtime default event carries the declared session example", async () => {
+  const withSession: PlaygroundCatalog = {
+    ...catalog,
+    models: [model("realtime-session-model", [{ ...operation("openai.realtime", "/v1/realtime", "realtime", "websocket", "realtime"), request_encodings: ["websocket"], example_input: { session: '{"audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}' } }])],
+  };
+  renderAt(<RealtimePage catalog={withSession} />, "/playground/realtime");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+  const socket = WebSocketStub.instances[0];
+  socket.open();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Send Event" }));
+  assert.deepEqual(socket.sent, ['{"type":"session.update","model":"realtime-session-model","session":{"audio":{"input":{"format":{"type":"audio/pcm","rate":16000}}}}}']);
+});
+
+test("Realtime audio file button appears only when the session declares pcm input", async () => {
+  const withAudio: PlaygroundCatalog = {
+    ...catalog,
+    models: [model("realtime-audio-model", [{ ...operation("openai.realtime", "/v1/realtime", "realtime", "websocket", "realtime"), request_encodings: ["websocket"] }])],
+  };
+  renderAt(<RealtimePage catalog={withAudio} />, "/playground/realtime");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+  const socket = WebSocketStub.instances[0];
+  socket.open();
+  await screen.findAllByText("Connected");
+  assert.equal(screen.queryByRole("button", { name: "Send audio file" }), null, "no button before the session declares its input format");
+  socket.onmessage?.({ data: JSON.stringify({ type: "session.created", session: { audio: { input: { format: { type: "audio/pcm", rate: 16000 } }, output: { format: { type: "audio/pcm", rate: 24000 } } } } }) });
+  assert.ok(await screen.findByRole("button", { name: "Send audio file" }));
+});
+
+test("Realtime sends the session event before the first audio of a connection", async () => {
+  const withAudio: PlaygroundCatalog = {
+    ...catalog,
+    models: [model("realtime-audio-model", [{ ...operation("openai.realtime", "/v1/realtime", "realtime", "websocket", "realtime"), request_encodings: ["websocket"] }])],
+  };
+  const { container } = renderAt(<RealtimePage catalog={withAudio} />, "/playground/realtime");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+  const socket = WebSocketStub.instances[0];
+  socket.open();
+  socket.onmessage?.({ data: JSON.stringify({ type: "session.created", session: { audio: { input: { format: { type: "audio/pcm", rate: 16000 } }, output: { format: { type: "audio/pcm", rate: 24000 } } } } }) });
+  await screen.findByRole("button", { name: "Send audio file" });
+  const input = container.querySelector("input[type=file]") as HTMLInputElement;
+  assert.ok(input, "the file input exists");
+  const file = new File(["pcm"], "voice.wav", { type: "audio/wav" });
+  fireEvent.change(input, { target: { files: [file] } });
+  await waitFor(() => assert.ok(socket.sent.length >= 1, "the session event went out"));
+  const first = JSON.parse(socket.sent[0]) as { type: string; session: unknown };
+  assert.equal(first.type, "session.update", "the session event precedes any audio chunk");
+  assert.ok(!socket.sent.some((raw) => raw.includes("input_audio_buffer.append")), "decoding cannot run in this harness, so no audio chunk follows");
+});
+
+test("Realtime does not send audio when the session event is invalid JSON", async () => {
+  const withAudio: PlaygroundCatalog = {
+    ...catalog,
+    models: [model("realtime-audio-model", [{ ...operation("openai.realtime", "/v1/realtime", "realtime", "websocket", "realtime"), request_encodings: ["websocket"] }])],
+  };
+  const { container } = renderAt(<RealtimePage catalog={withAudio} />, "/playground/realtime");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+  const socket = WebSocketStub.instances[0];
+  socket.open();
+  socket.onmessage?.({ data: JSON.stringify({ type: "session.created", session: { audio: { input: { format: { type: "audio/pcm", rate: 16000 } }, output: { format: { type: "audio/pcm", rate: 24000 } } } } }) });
+  await screen.findByRole("button", { name: "Send audio file" });
+  const area = screen.getByLabelText("Outgoing JSON Event");
+  fireEvent.change(area, { target: { value: "{not json" } });
+  const input = container.querySelector("input[type=file]") as HTMLInputElement;
+  const file = new File(["pcm"], "voice.wav", { type: "audio/wav" });
+  fireEvent.change(input, { target: { files: [file] } });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(socket.sent.length, 0, "invalid JSON blocks everything");
+});
+
+test("Realtime skips the auto session event once one was sent", async () => {
+  const withAudio: PlaygroundCatalog = {
+    ...catalog,
+    models: [model("realtime-audio-model", [{ ...operation("openai.realtime", "/v1/realtime", "realtime", "websocket", "realtime"), request_encodings: ["websocket"] }])],
+  };
+  const { container } = renderAt(<RealtimePage catalog={withAudio} />, "/playground/realtime");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+  const socket = WebSocketStub.instances[0];
+  socket.open();
+  socket.onmessage?.({ data: JSON.stringify({ type: "session.created", session: { audio: { input: { format: { type: "audio/pcm", rate: 16000 } }, output: { format: { type: "audio/pcm", rate: 24000 } } } } }) });
+  await screen.findByRole("button", { name: "Send audio file" });
+  await userEvent.setup().click(screen.getByRole("button", { name: "Send Event" }));
+  assert.equal(socket.sent.length, 1, "Send Event sent the session.update");
+  const input = container.querySelector("input[type=file]") as HTMLInputElement;
+  const file = new File(["pcm"], "voice.wav", { type: "audio/wav" });
+  fireEvent.change(input, { target: { files: [file] } });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(socket.sent.length, 1, "no second session.update");
+});
+
+test("Realtime log collapses response.listen runs and marks long audio base64", async () => {
+  renderAt(<RealtimePage catalog={catalog} />, "/playground/realtime");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Connect" }));
+  const socket = WebSocketStub.instances[0];
+  socket.open();
+  const long = "A".repeat(400);
+  socket.onmessage?.({ data: JSON.stringify({ type: "response.output_audio.delta", delta: long }) });
+  assert.ok(await screen.findByText(/<400 base64 chars>/));
+  socket.onmessage?.({ data: JSON.stringify({ type: "response.listen" }) });
+  socket.onmessage?.({ data: JSON.stringify({ type: "response.listen" }) });
+  socket.onmessage?.({ data: JSON.stringify({ type: "response.listen" }) });
+  assert.ok(await screen.findByText(/response\.listen.*×3/));
 });
 
 test("Playground catalog renders loading, error, retry, and operation-specific empty states", async () => {

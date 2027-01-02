@@ -17,6 +17,8 @@ type stubDrainProbe struct{}
 
 func (stubDrainProbe) InFlight(string) int { return 0 }
 
+func (stubDrainProbe) Sessions(string) int { return 0 }
+
 func TestClusterDrainProbeWrapsOnlyClusterMembers(t *testing.T) {
 	base := stubDrainProbe{}
 	if got := clusterDrainProbe(base, nil); got != base {

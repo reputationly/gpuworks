@@ -1,5 +1,7 @@
 package proxy
 
+import "context"
+
 // A replica about to give its cards up drains first: the gateway routes no
 // new request to it while those in flight finish, and the deployment's other
 // replicas go on serving. Only when every replica a request could go to
@@ -68,4 +70,23 @@ func withoutDraining(candidates []candidate, draining map[string]bool) []candida
 		}
 	}
 	return out
+}
+
+// Sessions is how many upgraded sessions (WebSocket/h2c) an instance is
+// serving: the drain waits those out beyond the ordinary request bound.
+func (p *Proxy) Sessions(instanceUUID string) int {
+	return p.balancer.sessions(instanceUUID)
+}
+
+// markUpgradedLease marks the lease the request in ctx is served under as an
+// upgraded session's: the attempt's current lease when there is one, the
+// target's own otherwise. ModifyResponse calls it at the 101.
+func markUpgradedLease(ctx context.Context, b *balancer) {
+	if a, ok := ctx.Value(attemptKey).(*routeAttempt); ok && a != nil && a.current != nil {
+		b.markUpgraded(a.current)
+		return
+	}
+	if t, ok := ctx.Value(targetKey).(target); ok && t.lease != nil {
+		b.markUpgraded(t.lease)
+	}
 }

@@ -1884,7 +1884,7 @@
   },
   "healthCheck": {
     "title": "Health check",
-    "help": "Each minute the gateway checks chat or completion (one token), embeddings (\"1\"), reranking (one query and document) or a System One decision. With both chat and reranking, it checks reranking. A timely success is healthy. Errors and timeouts are distinct. Checks resume within about 10 s of readiness. They never restart or remove replicas or count as traffic. Changes need no restart.",
+    "help": "Each minute the gateway checks chat or completion (one token), embeddings (\"1\"), reranking (one query and document), a System One decision or realtime (the WebSocket is opened and closed). With both chat and reranking, it checks reranking. A timely success is healthy. Errors and timeouts are distinct. Checks resume within about 10 s of readiness. They never restart or remove replicas or count as traffic. Changes need no restart.",
     "helpLabel": "About the health check",
     "status": {
       "ok": "Healthy",
@@ -1905,7 +1905,7 @@
     "enable": "Health check",
     "threshold": "Threshold",
     "seconds": "s",
-    "unsupported": "Health checks require chat, text completion, embeddings, reranking or System One decisions.",
+    "unsupported": "Health checks require chat, text completion, embeddings, reranking, System One decisions or realtime.",
     "save": "Save",
     "saved": "Health check updated"
   },

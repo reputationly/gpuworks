@@ -11,6 +11,7 @@ package healthcheck
 
 import (
 	"context"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -46,11 +47,17 @@ const (
 	KindCompletions Kind = "completions"
 	// KindDecision asks a deployment that serves System One decisions only.
 	KindDecision Kind = "decision"
+	// KindRealtime asks a deployment that serves realtime sessions only.
+	KindRealtime Kind = "realtime"
 )
 
 // Payload is the request body a check of kind sends, without its model,
-// which the gateway fills in.
+// which the gateway fills in. A realtime check has no body: nil means "open
+// the WebSocket and close it".
 func Payload(kind Kind) map[string]any {
+	if kind == KindRealtime {
+		return nil
+	}
 	if kind == KindRerank {
 		return map[string]any{"query": "1", "documents": []string{"1"}}
 	}
@@ -103,6 +110,12 @@ type Reply struct {
 	// Message is the start of an error reply, or the error that kept one
 	// from coming.
 	Message string
+}
+
+// Answered reports whether the reply's status is a service's answer: a 2xx
+// to an ordinary check, or the 101 of a realtime check's accepted upgrade.
+func Answered(status int) bool {
+	return status == http.StatusSwitchingProtocols || (status >= 200 && status < 300)
 }
 
 // Source lists the deployments that have the check turned on.
@@ -521,7 +534,7 @@ func (c *Checker) check(ctx context.Context, t Target, probe *inFlightProbe) {
 		return
 	case timedOut || cctx.Err() != nil || elapsed >= threshold:
 		p.Status, p.LatencyMS = StatusTimeout, threshold.Milliseconds()
-	case reply.HTTPStatus >= 200 && reply.HTTPStatus < 300:
+	case Answered(reply.HTTPStatus):
 		p.Status = StatusOK
 	default:
 		p.Status = StatusFailed

@@ -18,6 +18,10 @@ func TestResultOf(t *testing.T) {
 		{"never answered", Request{Status: 502, Outcome: OutcomeUpstreamError}, ResultError},
 		{"error status", Request{Status: 400}, ResultError},
 		{"error status, then the client left", Request{Status: 500, Outcome: OutcomeClientClosed}, ResultError},
+		{"a realtime session that ended normally", Request{Status: 101}, ResultCompleted},
+		{"a realtime session the client left", Request{Status: 101, Outcome: OutcomeClientClosed}, ResultClientClosed},
+		{"a realtime session whose connection was cut", Request{Status: 101, Outcome: OutcomeTruncated}, ResultInterrupted},
+		{"a realtime session the instance never answered", Request{Status: 101, Outcome: OutcomeUpstreamError}, ResultError},
 	} {
 		if got := ResultOf(tc.r); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)

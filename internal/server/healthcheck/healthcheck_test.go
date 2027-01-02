@@ -114,6 +114,9 @@ func TestChecksAreTheSmallestRequestOfTheirKind(t *testing.T) {
 	if string(decision) != `{"questions":{"q":{"instructions":"Is the state a number?","type":"noul"}},"state":"1"}` {
 		t.Errorf("decision payload = %s", decision)
 	}
+	if got := Payload(KindRealtime); got != nil {
+		t.Errorf("realtime payload = %v, want nil (open the WebSocket and close it)", got)
+	}
 }
 
 func TestEachOutcomeIsRecordedWithItsTimeAndReplica(t *testing.T) {
@@ -125,6 +128,7 @@ func TestEachOutcomeIsRecordedWithItsTimeAndReplica(t *testing.T) {
 			3: {HTTPStatus: 200, InstanceUUID: "i-3"},
 			4: {NoReplica: true},
 			6: {HTTPStatus: 0, Message: "dial: connection refused"},
+			7: {HTTPStatus: 101, InstanceUUID: "i-7"},
 		},
 		took: map[uint]time.Duration{1: 120 * time.Millisecond, 2: 30 * time.Millisecond, 3: 5 * time.Second},
 	}
@@ -137,6 +141,7 @@ func TestEachOutcomeIsRecordedWithItsTimeAndReplica(t *testing.T) {
 		// Stopped: nothing is sent.
 		{DeploymentID: 5, Kind: KindChat, Path: "/v1/chat/completions", Threshold: time.Minute},
 		{DeploymentID: 6, Kind: KindChat, Path: "/v1/chat/completions", Threshold: time.Minute, Active: true},
+		{DeploymentID: 7, Kind: KindRealtime, Path: "/v1/realtime", Threshold: time.Minute, Active: true},
 	}}
 	c := newChecker(src, send)
 	round(c)
@@ -158,6 +163,9 @@ func TestEachOutcomeIsRecordedWithItsTimeAndReplica(t *testing.T) {
 	}
 	if got, _ := c.Health(6).Last(); got.Status != StatusFailed || got.HTTPStatus != 0 || got.Message != "dial: connection refused" {
 		t.Errorf("unreachable: %+v", got)
+	}
+	if got, _ := c.Health(7).Last(); got.Status != StatusOK || got.HTTPStatus != 101 {
+		t.Errorf("realtime upgrade answered 101: %+v", got)
 	}
 	if got := c.Health(99); got.Status != StatusOff {
 		t.Errorf("unlisted: %+v", got)

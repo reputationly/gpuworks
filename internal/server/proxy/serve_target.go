@@ -91,6 +91,15 @@ func (p *Proxy) serveTarget(w http.ResponseWriter, r *http.Request, tgt target, 
 			p.sink(buildRecord(facts, instanceUUID, status, duration, stats, outcome, ob.firstByte))
 		}
 	}
+	// An upgraded session has no body close to finish its observation: the
+	// reverse proxy returns when the session ends, so finish it when
+	// serveTarget returns - a panic inside must not strand the in-flight
+	// count and the accounting dispatch (finish is idempotent).
+	defer func() {
+		if ob.status == http.StatusSwitchingProtocols {
+			ob.finish(nil)
+		}
+	}()
 	acct.Dispatch(deploymentID)
 	if tgt.instanceUUID != "" {
 		acct.RecordRouted(deploymentID, tgt.instanceUUID)

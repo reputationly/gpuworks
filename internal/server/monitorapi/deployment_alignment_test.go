@@ -220,3 +220,63 @@ func TestBuildAlignmentIsAbsentWithoutAnEngineCounter(t *testing.T) {
 		t.Fatalf("Alignment = %+v, want nil without an engine counter", out.Alignment)
 	}
 }
+
+// Upgraded sessions (101) reconcile nothing: the engine's success counter
+// never counts them, so they must not count as proxy requests either. A
+// window whose traffic was all upgrades hides the row; one mixing HTTP and
+// sessions reconciles the HTTP requests only.
+func TestBuildAlignmentExcludesUpgradedSessions(t *testing.T) {
+	store := newTestStore(t)
+	inv := monitor.Inventory{
+		Deployments: []monitor.DeploymentRef{{ID: 12, Name: "svc"}},
+		Instances:   []monitor.InstanceRef{{UUID: "i1", DeploymentID: 12}},
+	}
+	svc := New(Deps{TSDB: store, Inventory: inventoryFunc(inv), Now: func() time.Time { return baseTime }})
+
+	for class, total := range map[string]int{"2xx": 40, "upgraded": 10} {
+		labels := map[string]string{"deployment": "12", "class": class}
+		writeSample(t, store, "gpuworks_proxy_requests_total", labels, 0, baseTime.Add(-10*time.Second))
+		writeSample(t, store, "gpuworks_proxy_requests_total", labels, float64(total), baseTime)
+	}
+	successLabels := map[string]string{"deployment": "12", "instance": "i1"}
+	writeSample(t, store, "gpuworks_infer_requests_success_total", successLabels, 0, baseTime.Add(-10*time.Second))
+	writeSample(t, store, "gpuworks_infer_requests_success_total", successLabels, 40, baseTime)
+
+	out, err := svc.Deployment(context.Background(), 12, time.Hour)
+	if err != nil {
+		t.Fatalf("Deployment: %v", err)
+	}
+	if out.Alignment == nil {
+		t.Fatal("Alignment = nil, want populated")
+	}
+	if out.Alignment.ProxyRequests != 40 {
+		t.Errorf("ProxyRequests = %d, want 40 (the 10 upgrades excluded)", out.Alignment.ProxyRequests)
+	}
+	if out.Alignment.Lost != 0 {
+		t.Errorf("Lost = %d, want 0: the sessions are not losses", out.Alignment.Lost)
+	}
+}
+
+func TestBuildAlignmentHiddenWhenOnlyUpgradedTraffic(t *testing.T) {
+	store := newTestStore(t)
+	inv := monitor.Inventory{
+		Deployments: []monitor.DeploymentRef{{ID: 13, Name: "svc"}},
+		Instances:   []monitor.InstanceRef{{UUID: "i1", DeploymentID: 13}},
+	}
+	svc := New(Deps{TSDB: store, Inventory: inventoryFunc(inv), Now: func() time.Time { return baseTime }})
+
+	labels := map[string]string{"deployment": "13", "class": "upgraded"}
+	writeSample(t, store, "gpuworks_proxy_requests_total", labels, 0, baseTime.Add(-10*time.Second))
+	writeSample(t, store, "gpuworks_proxy_requests_total", labels, 10, baseTime)
+	successLabels := map[string]string{"deployment": "13", "instance": "i1"}
+	writeSample(t, store, "gpuworks_infer_requests_success_total", successLabels, 0, baseTime.Add(-10*time.Second))
+	writeSample(t, store, "gpuworks_infer_requests_success_total", successLabels, 5, baseTime)
+
+	out, err := svc.Deployment(context.Background(), 13, time.Hour)
+	if err != nil {
+		t.Fatalf("Deployment: %v", err)
+	}
+	if out.Alignment != nil {
+		t.Errorf("Alignment = %+v, want nil (nothing but sessions to reconcile)", out.Alignment)
+	}
+}

@@ -141,6 +141,26 @@ func TestRequestsCountUsageAndQualityHonestly(t *testing.T) {
 	}
 }
 
+// A realtime session counts as a completed request, but its length is the
+// session's life, not a latency: it enters neither the end-to-end figure
+// nor TTFT.
+func TestRequestsKeepASessionOutOfLatency(t *testing.T) {
+	r := NewRequests()
+	r.Observe(request(17, 3, uxrecord.SourceAPI, func(x *uxrecord.Request) {
+		x.Status, x.EndMS = 101, 30*60*1000
+		x.FirstThinkMS, x.FirstAnswerMS = uxrecord.Unknown, uxrecord.Unknown
+		x.Usage, x.PromptTokens, x.CachedTokens, x.CompletionTokens = false, 0, uxrecord.Unknown, 0
+	}))
+	quality := r.TakeQuality()
+	q := quality[QualityKey{HourMS: time.Date(2026, 10, 22, 3, 0, 0, 0, time.UTC).UnixMilli(), DeploymentID: 17}]
+	if q.Requests != 1 || q.Completed != 1 {
+		t.Fatalf("a session is a completed request: %+v", q)
+	}
+	if q.EndToEnd.Count() != 0 || q.TTFT.Count() != 0 {
+		t.Fatalf("a session entered latency: e2e %d ttft %d", q.EndToEnd.Count(), q.TTFT.Count())
+	}
+}
+
 func TestRequestsGiveBackAndConcurrentObserve(t *testing.T) {
 	r := NewRequests()
 	var wg sync.WaitGroup

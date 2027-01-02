@@ -155,6 +155,14 @@ type Window struct {
 	// "asleep_503" classes' combined counter delta - mirrors
 	// ErrRate5xx+ErrRateAsleep's class split.
 	ServerErrorsDelta float64
+	// UpgradedDelta is the "upgraded" class's counter delta: the upgrade
+	// handshakes (101) of the window. The engine's own success counter
+	// never counts such a session, so monitorapi.buildAlignment subtracts
+	// this from ProxyRequestsDelta before reconciling proxy against
+	// engine: a deployment with both HTTP and WebSocket traffic reconciles
+	// only its HTTP requests. Error rates are unaffected - they divide by
+	// all classes, upgraded included.
+	UpgradedDelta float64
 }
 
 // WindowParams bundles ComputeWindow's non-series inputs: the deployment's

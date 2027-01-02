@@ -141,3 +141,14 @@ func TestLatencyOfAPDReplyTakesThePrefillInstancesCompute(t *testing.T) {
 		}
 	}
 }
+
+// A realtime session is a completed request, but its length is the
+// session's life, not a latency: it contributes nothing.
+func TestLatencyOfSkipsARealtimeSession(t *testing.T) {
+	r := done(func(r *Request) {
+		r.Status, r.EndMS = 101, 30*60*1000
+	})
+	if _, _, ok := LatencyOf(r); ok {
+		t.Error("a 101 session entered the latency figures")
+	}
+}

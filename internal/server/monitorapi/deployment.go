@@ -248,7 +248,15 @@ func (s *Service) buildAlignment(ctx context.Context, id uint, instances []monit
 	if !w.HasRequestRate {
 		return nil, nil
 	}
-	proxyRequests := int64(math.Round(w.ProxyRequestsDelta))
+	// Upgraded sessions (101) are proxied requests the engine's success
+	// counter never counts, so they reconcile nothing: only the window's
+	// non-upgraded traffic is compared against the engine. A window whose
+	// proxy traffic was all upgrades has nothing to align - the row hides,
+	// as with no proxy traffic at all.
+	proxyRequests := int64(math.Round(w.ProxyRequestsDelta - w.UpgradedDelta))
+	if proxyRequests <= 0 {
+		return nil, nil
+	}
 	clientErrors := int64(math.Round(w.ClientErrorsDelta))
 	serverErrors := int64(math.Round(w.ServerErrorsDelta))
 	inFlight := int64(math.Round(w.InflightLast))

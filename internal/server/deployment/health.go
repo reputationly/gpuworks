@@ -21,7 +21,7 @@ func healthThresholdError(seconds int) error {
 func healthUncheckableError() error {
 	return productError(messages.ErrorFieldInvalid, "the model has no operation supported by health checks", map[string]any{
 		"field":  "health_check",
-		"detail": "health checks require chat, text completion, embeddings, reranking or System One decisions",
+		"detail": "health checks require chat, text completion, embeddings, reranking, System One decisions or realtime",
 	})
 }
 

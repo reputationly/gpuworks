@@ -102,6 +102,11 @@ func LatencyOf(r Request) (sums LatencySums, cells []Cell, ok bool) {
 	if result := ResultOf(r); result != ResultCompleted && result != ResultLength {
 		return LatencySums{}, nil, false
 	}
+	// A session's length is not a request latency: a completed realtime
+	// session (101) stays out of every latency figure.
+	if r.Status == 101 {
+		return LatencySums{}, nil, false
+	}
 	segments := SegmentsOf(r)
 	end := 0.0
 	sums.SegmentMS = make(map[SegmentKind]float64, len(segments))

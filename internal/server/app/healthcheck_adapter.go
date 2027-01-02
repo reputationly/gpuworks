@@ -62,6 +62,8 @@ func healthCheckOf(model *store.Model) (healthcheck.Kind, string, bool) {
 		return healthcheck.KindCompletions, op.Endpoint, true
 	case inferenceapi.OperationDecide:
 		return healthcheck.KindDecision, op.Endpoint, true
+	case inferenceapi.OperationRealtime:
+		return healthcheck.KindRealtime, op.Endpoint, true
 	}
 	return "", "", false
 }
